@@ -1520,7 +1520,7 @@ app.post(['/admin-api/status', '/api/admin/status'], requireAuth, async (req, re
 // 5. CUSTOMER REVIEWS & RATINGS APIS (CONNECTED WITH USER SIDE)
 // ==========================================
 
-// Public: Get technician/admin live overall average rating
+// Public: Get technician/admin actual live average rating from recorded feedback (no fake baseline)
 app.get('/api/rating', async (req, res) => {
   try {
     const fbRows = await dbDriver.query(`SELECT rating FROM technician_feedback WHERE rating IS NOT NULL AND rating > 0`);
@@ -1528,18 +1528,14 @@ app.get('/api/rating', async (req, res) => {
     const allRatings = [
       ...(fbRows || []).map(r => Number(r.rating)),
       ...(revRows || []).map(r => Number(r.rating))
-    ].filter(n => !isNaN(n) && n > 0);
+    ].filter(n => !isNaN(n) && n > 0 && n <= 5);
 
-    const baselineCount = 180;
-    const baselineSum = baselineCount * 4.9; // 882
+    const totalCount = allRatings.length;
+    let avg = 0;
 
-    let totalCount = baselineCount;
-    let avg = 4.9;
-
-    if (allRatings.length > 0) {
+    if (totalCount > 0) {
       const sum = allRatings.reduce((a, b) => a + b, 0);
-      totalCount = baselineCount + allRatings.length;
-      avg = Math.round(((baselineSum + sum) / totalCount) * 10) / 10;
+      avg = Math.round((sum / totalCount) * 10) / 10;
     }
 
     res.json({
@@ -1552,9 +1548,9 @@ app.get('/api/rating', async (req, res) => {
   } catch (e) {
     res.json({
       success: true,
-      average: 4.9,
-      ratingDisplay: '4.9',
-      totalReviews: 180,
+      average: 0,
+      ratingDisplay: '0.0',
+      totalReviews: 0,
       reviewsCountDisplay: ''
     });
   }

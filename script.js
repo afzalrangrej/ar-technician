@@ -1947,7 +1947,7 @@ function renderThanksNote(order, box) {
             </div>
           </div>
           <div class="thanks-rating-badge">
-            <i class="fas fa-star"></i> 4.9 Rating
+            <i class="fas fa-star"></i> ${typeof getActualAdminRatingBadgeText === 'function' ? getActualAdminRatingBadgeText() : '0.0 Rating'}
           </div>
         </div>
 
@@ -2555,7 +2555,7 @@ function initTracker() {
             <div style="display:flex; align-items:center; gap:0.6rem; flex-wrap:wrap;">
               <h4 style="margin:0; font-size:1.15rem; color:#fff;">${techName}</h4>
               <span style="background:rgba(251,191,36,0.15); border:1px solid rgba(251,191,36,0.3); color:#fbbf24; font-size:0.75rem; font-weight:700; padding:2px 8px; border-radius:6px;">
-                ★ 4.9 Rating
+                ★ ${typeof getActualAdminRatingBadgeText === 'function' ? getActualAdminRatingBadgeText() : '0.0 Rating'}
               </span>
             </div>
             <div class="driver-meta" style="margin-top:0.45rem; display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
@@ -6429,6 +6429,7 @@ function initCustomerInvoiceAndReviews() {
 
           markFeedbackCodeAsSubmitted(code);
           updateFeedbackFormView(code);
+          if (typeof syncAdminRatingDisplay === 'function') syncAdminRatingDisplay();
           showToast('⭐ Feedback submitted successfully!', 'success');
         }
       } finally {
@@ -6961,112 +6962,116 @@ function initUserCodePill() {
 }
 
 /* ========================================================
-   ADMIN / TECHNICIAN AVERAGE RATING DISPLAY & SYNC
+   ADMIN / TECHNICIAN ACTUAL AVERAGE RATING LABEL & SYNC
+   (Calculated strictly from recorded feedback — NO fake baseline)
    ======================================================== */
-async function syncAdminRatingDisplay() {
+function renderRatingStarsHtml(avg) {
+  const safeAvg = Math.max(0, Math.min(5, Number(avg) || 0));
+  const rounded = Math.round(safeAvg * 2) / 2;
+  const fullStars = Math.floor(rounded);
+  const hasHalf = (rounded - fullStars) >= 0.5;
+  const emptyStars = Math.max(0, 5 - fullStars - (hasHalf ? 1 : 0));
+
+  let html = '';
+  for (let i = 0; i < fullStars; i++) {
+    html += '<i class="fas fa-star"></i>';
+  }
+  if (hasHalf) {
+    html += '<i class="fas fa-star-half-stroke"></i>';
+  }
+  for (let i = 0; i < emptyStars; i++) {
+    html += '<i class="far fa-star" style="opacity:0.45;"></i>';
+  }
+  return html;
+}
+
+function getActualAdminRatingBadgeText() {
+  const avg = Number(window._actualAdminRatingAvg || 0);
+  const count = Number(window._actualAdminRatingCount || 0);
+  return count > 0 ? `${avg.toFixed(1)} Rating` : '0.0 Rating';
+}
+
+function applyActualRatingUI(avg, count) {
+  const numAvg = Math.max(0, Math.min(5, Number(avg) || 0));
+  const numCount = Math.max(0, Number(count) || 0);
+  window._actualAdminRatingAvg = numAvg;
+  window._actualAdminRatingCount = numCount;
+
   const scoreEl = document.getElementById('admin-avg-score');
-  const countEl = document.getElementById('admin-reviews-total');
-  const modalScoreEl = document.getElementById('modal-admin-rating-score');
-  const modalSubEl = document.getElementById('modal-admin-rating-sub');
+  const starsEl = document.getElementById('admin-rating-stars');
+  const pillEl = document.getElementById('admin-rating-pill');
 
-  let avg = 4.9;
+  if (scoreEl) scoreEl.textContent = numAvg.toFixed(1);
+  if (starsEl) starsEl.innerHTML = renderRatingStarsHtml(numAvg);
+  if (pillEl) {
+    pillEl.title = numCount > 0
+      ? `Admin Average Rating: ${numAvg.toFixed(1)} / 5 (from ${numCount} customer rating${numCount === 1 ? '' : 's'})`
+      : 'Admin Average Rating: 0.0 / 5 (No recorded ratings yet)';
+  }
+}
 
-  // 1. Immediate local storage calculations for static / GitHub Pages / offline speed
+async function syncAdminRatingDisplay() {
+  let avg = 0;
+  let count = 0;
+
+  // 1. Check actual recorded feedback in localStorage (ar_local_feedback or admin-synced rating)
   try {
     const localFb = JSON.parse(localStorage.getItem('ar_local_feedback') || '[]');
-    const localRatings = (localFb || []).map(f => Number(f.rating)).filter(n => !isNaN(n) && n > 0);
+    const localRatings = (localFb || []).map(f => Number(f.rating)).filter(n => !isNaN(n) && n > 0 && n <= 5);
     if (localRatings.length > 0) {
-      const baselineSum = 180 * 4.9;
       const sum = localRatings.reduce((a, b) => a + b, 0);
-      const count = 180 + localRatings.length;
-      avg = Math.round(((baselineSum + sum) / count) * 10) / 10;
+      count = localRatings.length;
+      avg = Math.round((sum / count) * 10) / 10;
+    } else {
+      const adminAvg = localStorage.getItem('ar_admin_actual_rating');
+      const adminCnt = Number(localStorage.getItem('ar_admin_actual_rating_count') || 0);
+      if (adminAvg !== null && adminCnt > 0 && !isNaN(Number(adminAvg))) {
+        avg = Number(adminAvg);
+        count = adminCnt;
+      }
     }
   } catch (e) { }
 
-  if (scoreEl) scoreEl.textContent = avg.toFixed(1);
-  if (countEl) countEl.remove();
-  if (modalScoreEl) modalScoreEl.textContent = avg.toFixed(1);
-  if (modalSubEl) modalSubEl.textContent = 'Verified Customer Doorstep & Workshop Services';
+  applyActualRatingUI(avg, count);
 
-  // 2. Fetch from backend /api/rating if available
+  // 2. Fetch live actual average from backend /api/rating if server is running
+  let backendResponded = false;
   try {
     const apiBase = typeof getBackendApiBase === 'function' ? getBackendApiBase() : '';
     const res = await fetch((apiBase || '') + '/api/rating');
     if (res && res.ok) {
       const data = await res.json();
-      if (data && data.success && data.average) {
-        avg = Number(data.average);
-        if (scoreEl) scoreEl.textContent = avg.toFixed(1);
-        if (countEl) countEl.remove();
-        if (modalScoreEl) modalScoreEl.textContent = avg.toFixed(1);
-        if (modalSubEl) modalSubEl.textContent = 'Verified Customer Doorstep & Workshop Services';
+      if (data && data.success && data.average !== undefined) {
+        backendResponded = true;
+        applyActualRatingUI(Number(data.average) || 0, Number(data.totalReviews) || 0);
+        return;
       }
     }
   } catch (e) { }
+
+  // 3. Static / GitHub Pages fallback: fetch actual rating pushed from Admin Dashboard Feedback Section
+  if (!backendResponded) {
+    try {
+      const cloudRes = await fetch('https://keyvalue.immanuel.co/api/KeyVal/GetValue/ar_technician_live_status_afzal3282/rating');
+      if (cloudRes && cloudRes.ok) {
+        const rawVal = await cloudRes.json();
+        if (typeof rawVal === 'string' && rawVal.includes('|')) {
+          const parts = rawVal.split('|');
+          const cAvg = parseFloat(parts[0]);
+          const cCnt = parseInt(parts[1], 10);
+          if (!isNaN(cAvg) && !isNaN(cCnt) && cCnt >= 0) {
+            if (count === 0 || cCnt >= count) {
+              applyActualRatingUI(cAvg, cCnt);
+            }
+          }
+        }
+      }
+    } catch (e) { }
+  }
 }
 
 function initAdminRatingModal() {
-  const ratingPill = document.getElementById('admin-rating-pill');
-  const modal = document.getElementById('admin-rating-trust-modal');
-  const closeBtn = document.getElementById('admin-rating-trust-close');
-  const reviewBtn = document.getElementById('btn-rating-modal-review');
-  const bookBtn = document.getElementById('btn-rating-modal-book');
-
+  // Pure read-only rating label — no modal or click popup
   syncAdminRatingDisplay();
-
-  if (!ratingPill || !modal) return;
-
-  function openRatingModal() {
-    modal.style.display = 'flex';
-    modal.classList.add('active');
-    document.body.style.overflow = 'hidden';
-  }
-
-  function closeRatingModal() {
-    modal.style.display = 'none';
-    modal.classList.remove('active');
-    document.body.style.overflow = '';
-  }
-
-  ratingPill.addEventListener('click', (e) => {
-    e.preventDefault();
-    openRatingModal();
-  });
-
-  ratingPill.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      openRatingModal();
-    }
-  });
-
-  if (closeBtn) {
-    closeBtn.addEventListener('click', closeRatingModal);
-  }
-
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) {
-      closeRatingModal();
-    }
-  });
-
-  if (reviewBtn) {
-    reviewBtn.addEventListener('click', () => {
-      closeRatingModal();
-      const revModal = document.getElementById('customer-review-modal');
-      if (revModal) {
-        revModal.classList.add('active');
-      } else {
-        const contactSec = document.getElementById('contact');
-        if (contactSec) contactSec.scrollIntoView({ behavior: 'smooth' });
-      }
-    });
-  }
-
-  if (bookBtn) {
-    bookBtn.addEventListener('click', () => {
-      closeRatingModal();
-    });
-  }
 }
 

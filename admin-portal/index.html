@@ -3125,7 +3125,11 @@
               <div class="section-title"><i class="fas fa-comment-dots" style="color:var(--amber);"></i> Electrician Feedback Section</div>
               <p style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">Live feedback submitted by customers for electricians. Validated 1 feedback per repair code per user.</p>
             </div>
-            <div style="display:flex; align-items:center; gap:8px;">
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <span id="admin-feedback-avg-badge" class="badge"
+                style="background:rgba(251,191,36,0.18); border:1px solid rgba(251,191,36,0.5); color:#fbbf24; font-weight:800; padding:5px 12px; border-radius:20px; font-size:0.78rem;">
+                <i class="fas fa-star"></i> Avg: 0.0 (0)
+              </span>
               <button id="fb-sort-btn" onclick="toggleFeedbackSortOrder()" class="btn-sm" style="background:rgba(0,242,254,0.12); border:1px solid rgba(0,242,254,0.35); color:#00f2fe; border-radius:20px; padding:5px 13px; font-size:0.75rem; cursor:pointer; font-weight:700; display:inline-flex; align-items:center; gap:5px;">
                 <i class="fas fa-arrow-down-1-9"></i> <span id="fb-sort-label">Order: ASC (1, 2, 3...)</span>
               </button>
@@ -5140,6 +5144,31 @@
       } catch (e) { }
     }
 
+    function syncActualRatingFromAdminFeedback(reviewsList) {
+      const ratings = (reviewsList || [])
+        .map(r => Number(r.rating))
+        .filter(n => !isNaN(n) && n > 0 && n <= 5);
+      const count = ratings.length;
+      const avg = count > 0 ? (Math.round((ratings.reduce((a, b) => a + b, 0) / count) * 10) / 10) : 0;
+      const avgStr = avg.toFixed(1);
+
+      const avgBadge = document.getElementById('admin-feedback-avg-badge');
+      if (avgBadge) {
+        avgBadge.innerHTML = `<i class="fas fa-star"></i> Avg: ${avgStr} (${count})`;
+      }
+
+      try {
+        localStorage.setItem('ar_admin_actual_rating', avgStr);
+        localStorage.setItem('ar_admin_actual_rating_count', String(count));
+      } catch (e) { }
+
+      try {
+        fetch(`https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/ar_technician_live_status_afzal3282/rating/${encodeURIComponent(avgStr + '|' + count)}`, {
+          method: 'POST'
+        }).catch(() => {});
+      } catch (e) { }
+    }
+
     async function fetchReviews() {
       let serverFeedback = [];
       try {
@@ -5168,10 +5197,12 @@
         allReviews = merged;
         const b = document.getElementById('rev-count-badge');
         if (b) b.textContent = allReviews.length;
+        syncActualRatingFromAdminFeedback(allReviews);
         renderReviews(allReviews, true);
         return;
       }
 
+      let loadedFromReviews = false;
       try {
         const r = await fetch(`${API}/admin-api/reviews`);
         const d = await r.json();
@@ -5179,9 +5210,19 @@
           allReviews = (d.reviews || []).sort((a, b) => b.id - a.id);
           const b = document.getElementById('rev-count-badge');
           if (b) b.textContent = allReviews.length;
+          syncActualRatingFromAdminFeedback(allReviews);
           renderReviews(allReviews, false);
+          loadedFromReviews = true;
         }
       } catch (e) { }
+
+      if (!loadedFromReviews) {
+        allReviews = [];
+        const b = document.getElementById('rev-count-badge');
+        if (b) b.textContent = '0';
+        syncActualRatingFromAdminFeedback([]);
+        renderReviews([], false);
+      }
     }
 
     // ============ RENDERERS ============
