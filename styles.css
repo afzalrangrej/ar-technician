@@ -325,6 +325,7 @@ h6 {
   font-weight: 600;
   transition: all 0.2s ease;
   user-select: none;
+  white-space: nowrap;
 }
 
 .lang-radio-label:hover {

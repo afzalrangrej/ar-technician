@@ -1235,31 +1235,22 @@ function initHeroSlideshow() {
   };
 }
 
-/* LANGUAGE TRANSLATION CONTROLLER (English, Hindi, Hinglish + Translate Button) */
+/* LANGUAGE TRANSLATION CONTROLLER (Instant Switch: English, ગુજરાતી, हिंदी, Hinglish) */
 function initLanguageSwitcher() {
-  const translateBtn = document.getElementById('translate-btn');
   const radioInputs = document.querySelectorAll('input[name="site-language"]');
 
-  // Interactive styling when radio changes
+  // Apply language automatically whenever user selects/clicks any language option
   radioInputs.forEach(radio => {
     radio.addEventListener('change', () => {
+      const selectedLang = radio.value || 'en';
       document.querySelectorAll('.lang-radio-label').forEach(lbl => lbl.classList.remove('active-choice'));
       const activeLabel = radio.closest('.lang-radio-label');
       if (activeLabel) activeLabel.classList.add('active-choice');
-    });
-  });
-
-  // Apply translation ONLY when user clicks the "Translate" button
-  if (translateBtn) {
-    translateBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      const checkedRadio = document.querySelector('input[name="site-language"]:checked');
-      const selectedLang = checkedRadio ? checkedRadio.value : 'en';
 
       localStorage.setItem('ar_site_language', selectedLang);
       applyLanguage(selectedLang, true);
     });
-  }
+  });
 
   // Restore saved language from localStorage if available
   const savedLang = localStorage.getItem('ar_site_language');

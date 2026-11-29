@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <link rel="stylesheet" href="styles.css?v=20261123_v23">
+  <link rel="stylesheet" href="styles.css?v=20261129_v24">
 
   <script type="application/ld+json">
   {
@@ -172,7 +172,7 @@
             Gas & Electrical Repair <span class="gradient-text">Shop and Home Appliance</span>
           </h1>
 
-          <!-- Language Selector Widget: 4 Radio Buttons + Translate Button (After Headline) -->
+          <!-- Language Selector Widget: Instant Switch on Click (English, Gujarati, Hindi, Hinglish) -->
           <div class="lang-selector-box hero-lang-box" id="lang-selector-container">
             <span class="lang-selector-title"><i class="fas fa-globe"></i> <span
                 data-i18n="lang_label">Language:</span></span>
@@ -181,22 +181,19 @@
                 <input type="radio" id="lang-en" name="site-language" value="en" checked>
                 <span class="radio-text">English</span>
               </label>
-              <label class="lang-radio-label" for="lang-hi" title="हिंदी">
-                <input type="radio" id="lang-hi" name="site-language" value="hi">
-                <span class="radio-text">Hindi (हिंदी)</span>
-              </label>
               <label class="lang-radio-label" for="lang-gu" title="ગુજરાતી">
                 <input type="radio" id="lang-gu" name="site-language" value="gu">
-                <span class="radio-text">Gujarati (ગુજરાતી)</span>
+                <span class="radio-text">ગુજરાતી</span>
+              </label>
+              <label class="lang-radio-label" for="lang-hi" title="हिंदी">
+                <input type="radio" id="lang-hi" name="site-language" value="hi">
+                <span class="radio-text">हिंदी</span>
               </label>
               <label class="lang-radio-label" for="lang-hinglish" title="Hinglish">
                 <input type="radio" id="lang-hinglish" name="site-language" value="hinglish">
                 <span class="radio-text">Hinglish</span>
               </label>
             </div>
-            <button type="button" id="translate-btn" class="btn-translate-action" title="Apply Selected Language">
-              <i class="fas fa-language"></i> <span data-i18n="btn_translate">Translate</span>
-            </button>
           </div>
 
           <p class="hero-subtitle" data-i18n="hero_subtitle">
@@ -1973,7 +1970,7 @@
     </div>
   </div>
 
-  <script src="script.js?v=20261128_v17"></script>
+  <script src="script.js?v=20261129_v18"></script>
 </body>
 
 </html>
