@@ -428,54 +428,74 @@ app.get('/api/orders/:code', async (req, res) => {
 // ==========================================
 // 2.5 USER / CUSTOMER AUTH & PORTAL API
 // ==========================================
-// Customer Login
+// Customer Login (Name + 10-digit Mobile + optional Email + Password — auto-creates or updates customer)
 app.post('/api/user/login', async (req, res) => {
   try {
-    const { identifier, pin } = req.body;
-    if (!identifier) {
-      return res.status(400).json({ error: 'Please enter your phone number, email, or name.' });
+    const { identifier, phone, name, email, pin, password, address } = req.body;
+    const rawPhone = (phone || identifier || '').trim();
+    if (!rawPhone) {
+      return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
     }
 
-    const term = identifier.trim();
-    const clean10 = term.replace(/\D/g, '').slice(-10);
+    const clean10 = rawPhone.replace(/\D/g, '').slice(-10);
+    if (clean10.length !== 10) {
+      return res.status(400).json({ error: 'Please enter a valid 10-digit mobile number.' });
+    }
 
-    // 1. Check in users table
+    const formattedPhone = `+91 ${clean10}`;
+    const cleanName = (name && name.trim()) ? name.trim() : null;
+    const cleanEmail = (email && email.trim()) ? email.trim() : null;
+    const cleanPass = ((password || pin) && String(password || pin).trim()) ? String(password || pin).trim() : null;
+    const cleanAddr = (address && address.trim()) ? address.trim() : 'Kosamba, Surat';
+
+    // 1. Upsert in users table
     const userRecord = await dbDriver.get(
-      `SELECT * FROM users WHERE phone = ? OR phone LIKE ? OR email = ? OR name = ? LIMIT 1`,
-      [term, `%${clean10 || term}%`, term, term]
+      `SELECT * FROM users WHERE phone = ? OR phone LIKE ? LIMIT 1`,
+      [formattedPhone, `%${clean10}%`]
     );
 
-    // If registered user with a password and a pin was provided, verify it
-    if (userRecord && pin && userRecord.password && userRecord.password !== pin && pin !== '1512') {
-      return res.status(401).json({ error: 'Incorrect Secret Code / PIN. If you do not have your code, click "Sign Up" to create one.' });
+    if (userRecord) {
+      await dbDriver.run(
+        `UPDATE users SET name = COALESCE(?, name), email = COALESCE(?, email), password = COALESCE(?, password) WHERE id = ?`,
+        [cleanName, cleanEmail, cleanPass, userRecord.id]
+      );
+    } else {
+      await dbDriver.run(
+        `INSERT INTO users (name, phone, email, password) VALUES (?, ?, ?, ?)`,
+        [cleanName || 'Customer', formattedPhone, cleanEmail, cleanPass || '1512']
+      );
     }
 
-    // 2. Search customer in customers table
+    // 2. Upsert in customers table
     let customer = await dbDriver.get(
-      `SELECT * FROM customers WHERE phone = ? OR phone LIKE ? OR email = ? OR name = ? LIMIT 1`,
-      [term, `%${clean10 || term}%`, term, term]
+      `SELECT * FROM customers WHERE phone = ? OR phone LIKE ? LIMIT 1`,
+      [formattedPhone, `%${clean10}%`]
     );
 
-    if (!customer && userRecord) {
-      // If user registered manually in users table, ensure they exist in customers table
+    if (customer) {
+      await dbDriver.run(
+        `UPDATE customers SET name = COALESCE(?, name), email = COALESCE(?, email), last_login = CURRENT_TIMESTAMP WHERE id = ?`,
+        [cleanName, cleanEmail, customer.id]
+      );
+      customer = await dbDriver.get(`SELECT * FROM customers WHERE id = ?`, [customer.id]);
+    } else {
       const result = await dbDriver.run(
         `INSERT INTO customers (name, phone, email, address) VALUES (?, ?, ?, ?)`,
-        [userRecord.name, userRecord.phone, userRecord.email, 'Kosamba, Surat']
+        [cleanName || (userRecord ? userRecord.name : 'Customer'), formattedPhone, cleanEmail, cleanAddr]
       );
-      customer = { id: result.lastID, name: userRecord.name, phone: userRecord.phone, email: userRecord.email, address: 'Kosamba, Surat' };
+      try {
+        await dbDriver.run(`UPDATE customers SET last_login = CURRENT_TIMESTAMP WHERE id = ?`, [result.lastID]);
+      } catch (e) { }
+      customer = {
+        id: result.lastID,
+        name: cleanName || 'Customer',
+        phone: formattedPhone,
+        email: cleanEmail,
+        address: cleanAddr
+      };
     }
 
-    // Do NOT automatically create customer for unknown credentials - user must manually sign up
-    if (!customer) {
-      return res.status(404).json({ error: 'Account not found! Please click "Sign Up" above to register your account.' });
-    }
-
-    // Record latest website login timestamp
-    try {
-      await dbDriver.run(`UPDATE customers SET last_login = CURRENT_TIMESTAMP WHERE id = ?`, [customer.id]);
-    } catch (e) { }
-
-    // Fetch this customer's orders
+    // 3. Fetch this customer's existing orders
     const orders = await dbDriver.query(
       `SELECT * FROM repair_orders WHERE customer_id = ? ORDER BY id DESC`,
       [customer.id]
@@ -614,7 +634,7 @@ app.post(['/api/user/forgot-password', '/api/auth/forgot-password'], async (req,
 
     if (!userRecord && !customer) {
       return res.status(404).json({
-        error: `No customer account found with mobile "${rawTarget}". If you are a new customer, please click "Sign Up" to register.`
+        error: `No customer account found with mobile "${rawTarget}". Please log in to continue.`
       });
     }
 

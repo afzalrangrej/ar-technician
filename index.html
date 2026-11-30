@@ -1376,7 +1376,7 @@
     </div>
   </div>
 
-  <!-- User / Customer Login & Signup Modal -->
+  <!-- User / Customer Login Modal -->
   <div id="user-login-modal" class="modal-overlay">
     <div class="modal-card"
       style="max-width: 440px; background: #0c121e; border: 1px solid rgba(0, 242, 254, 0.35); box-shadow: 0 10px 40px rgba(0,0,0,0.7), 0 0 25px rgba(0, 242, 254, 0.15); border-radius: 20px; position: relative;">
@@ -1387,7 +1387,7 @@
           <i class="fas fa-shield-halved"></i>
           <span>SECURE CUSTOMER ACCESS</span>
         </div>
-        <button type="button" id="user-login-close" class="auth-modal-close-btn" aria-label="Close Login and Signup"
+        <button type="button" id="user-login-close" class="auth-modal-close-btn" aria-label="Close Login Modal"
           title="Close Modal">
           <i class="fas fa-times"></i>
           <span>Close</span>
@@ -1405,24 +1405,14 @@
             <span class="compulsory-tag">BOOKING REPAIR</span>
           </div>
           <div class="compulsory-alert-desc">
-            Please log in or sign up to book a repair service. Your booking will be saved to your account.
+            Please log in to book a repair service. Your booking will be saved to your account.
           </div>
         </div>
       </div>
 
-      <!-- Tab Switcher: Login vs Sign Up -->
-      <div class="user-auth-tabs" id="user-auth-tabs">
-        <button type="button" id="tab-btn-login" class="user-auth-tab active">
-          <i class="fas fa-arrow-right-to-bracket"></i> Login
-        </button>
-        <button type="button" id="tab-btn-signup" class="user-auth-tab">
-          <i class="fas fa-user-plus"></i> Sign Up
-        </button>
-      </div>
-
-      <!-- 1. LOGIN SECTION -->
+      <!-- LOGIN SECTION -->
       <div id="user-login-section">
-        <div style="text-align: center; margin-bottom: 1.25rem;">
+        <div style="text-align: center; margin-bottom: 1.1rem;">
           <div
             style="width: 54px; height: 54px; border-radius: 50%; background: rgba(0, 242, 254, 0.12); border: 2px solid var(--primary); display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; color: var(--primary); margin-bottom: 0.6rem; box-shadow: 0 0 16px rgba(0, 242, 254, 0.3);">
             <i class="fas fa-user-shield"></i>
@@ -1430,14 +1420,14 @@
           <h3 style="font-size: 1.35rem; font-weight: 800; color: #fff;">Customer <span
               class="gradient-text">Login</span></h3>
           <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.2rem;">
-            Access repair records, live technician tracking & digital bills
+            Enter your details below to log in instantly & track repairs
           </p>
         </div>
 
         <div id="user-login-error"
           style="display: none; background: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; color: #fca5a5; padding: 0.6rem 0.85rem; border-radius: 10px; font-size: 0.82rem; margin-bottom: 1rem; align-items: center; gap: 0.5rem;">
           <i class="fas fa-circle-exclamation"></i>
-          <span id="user-login-error-text">Customer record not found.</span>
+          <span id="user-login-error-text">Please check your details.</span>
         </div>
 
         <div id="user-login-success"
@@ -1447,9 +1437,24 @@
         </div>
 
         <form id="user-login-form">
-          <div style="margin-bottom: 1rem;">
+          <!-- Name -->
+          <div style="margin-bottom: 0.85rem;">
             <label
-              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.4rem;">
+              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
+              NAME <span style="color: var(--primary);">*</span>
+            </label>
+            <div style="position: relative;">
+              <i class="fas fa-user"
+                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--primary);"></i>
+              <input type="text" id="user-login-name" class="form-control" placeholder="Enter your full name" required
+                style="padding-left: 2.5rem;" autocomplete="name">
+            </div>
+          </div>
+
+          <!-- Mobile Number (10 Digits) -->
+          <div style="margin-bottom: 0.85rem;">
+            <label
+              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
               MOBILE NUMBER (10 Digits) <span style="color: var(--primary);">*</span>
             </label>
             <div class="phone-input-wrap">
@@ -1467,24 +1472,58 @@
               </div>
               <input type="tel" id="user-login-ident" class="form-control phone-input-field"
                 placeholder="10-digit Mobile Number" required maxlength="10" minlength="10" inputmode="numeric"
-                pattern="[0-9]{10}" autocomplete="username">
+                pattern="[0-9]{10}" autocomplete="tel">
             </div>
           </div>
 
-          <div style="margin-bottom: 1rem;">
+          <!-- Email (Optional) -->
+          <div style="margin-bottom: 0.85rem;">
             <label
-              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.4rem;">
+              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
+              EMAIL <span style="font-weight: 400; font-size: 0.72rem; color: var(--text-dim);">(Optional)</span>
+            </label>
+            <div style="position: relative;">
+              <i class="fas fa-envelope"
+                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
+              <input type="email" id="user-login-email" class="form-control" placeholder="e.g. name@example.com"
+                style="padding-left: 2.5rem;" autocomplete="email">
+            </div>
+          </div>
+
+          <!-- Password -->
+          <div style="margin-bottom: 0.85rem;">
+            <label
+              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
               PASSWORD <span style="color: var(--primary);">*</span>
             </label>
             <div style="position: relative;">
               <i class="fas fa-lock"
-                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--secondary);"></i>
-              <input type="password" id="user-login-pin" class="form-control" placeholder="Enter your password"
-                required minlength="4" style="padding-left: 2.5rem; padding-right: 2.5rem;" autocomplete="current-password">
+                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--primary);"></i>
+              <input type="password" id="user-login-pin" class="form-control" placeholder="Enter password (min 4 characters)"
+                required minlength="4" style="padding-left: 2.5rem; padding-right: 2.5rem;" autocomplete="new-password">
               <button type="button" id="user-toggle-pin"
                 style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.9rem;"
                 title="Toggle Password visibility">
                 <i class="fas fa-eye" id="user-pin-eye"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Confirm Password -->
+          <div style="margin-bottom: 1rem;">
+            <label
+              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
+              CONFIRM PASSWORD <span style="color: var(--primary);">*</span>
+            </label>
+            <div style="position: relative;">
+              <i class="fas fa-shield-halved"
+                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--primary);"></i>
+              <input type="password" id="user-login-confirm-pin" class="form-control" placeholder="Re-enter password"
+                required minlength="4" style="padding-left: 2.5rem; padding-right: 2.5rem;" autocomplete="new-password">
+              <button type="button" id="user-toggle-confirm-pin"
+                style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.9rem;"
+                title="Toggle Confirm Password visibility">
+                <i class="fas fa-eye" id="user-confirm-pin-eye"></i>
               </button>
             </div>
           </div>
@@ -1506,154 +1545,6 @@
             style="width: 100%; justify-content: center; font-size: 0.95rem; font-weight: 700; box-shadow: 0 4px 20px rgba(0, 242, 254, 0.35);">
             <i class="fas fa-arrow-right-to-bracket"></i> Login to Customer Account
           </button>
-
-          <div style="text-align: center; margin-top: 1rem; font-size: 0.82rem; color: var(--text-muted);">
-            Don't have an account? <a href="javascript:void(0)" id="link-goto-signup"
-              style="color: var(--primary); font-weight: 700; text-decoration: underline;">Sign Up Free</a>
-          </div>
-        </form>
-      </div>
-
-      <!-- 2. SIGNUP SECTION -->
-      <div id="user-signup-section" style="display: none;">
-        <div style="text-align: center; margin-bottom: 1.25rem;">
-          <div
-            style="width: 54px; height: 54px; border-radius: 50%; background: rgba(255, 153, 0, 0.12); border: 2px solid var(--secondary); display: inline-flex; align-items: center; justify-content: center; font-size: 1.5rem; color: var(--secondary); margin-bottom: 0.6rem; box-shadow: 0 0 16px rgba(255, 153, 0, 0.3);">
-            <i class="fas fa-user-plus"></i>
-          </div>
-          <h3 style="font-size: 1.35rem; font-weight: 800; color: #fff;">Customer <span
-              style="color: var(--secondary);">Sign Up</span></h3>
-          <p style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.2rem;">
-            Create your account to book doorstep repairs and track live technician arrival
-          </p>
-        </div>
-
-        <div id="user-signup-error"
-          style="display: none; background: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; color: #fca5a5; padding: 0.6rem 0.85rem; border-radius: 10px; font-size: 0.82rem; margin-bottom: 1rem; align-items: center; gap: 0.5rem;">
-          <i class="fas fa-circle-exclamation"></i>
-          <span id="user-signup-error-text">Please check your details.</span>
-        </div>
-
-        <div id="user-signup-success"
-          style="display: none; background: rgba(16, 185, 129, 0.15); border: 1px solid #10b981; color: #6ee7b7; padding: 0.65rem 0.85rem; border-radius: 10px; font-size: 0.82rem; margin-bottom: 1rem; align-items: center; gap: 0.5rem;">
-          <i class="fas fa-check-circle" style="color: #10b981; font-size: 1rem; flex-shrink: 0;"></i>
-          <span id="user-signup-success-text">Account created successfully!</span>
-        </div>
-
-        <form id="user-signup-form">
-          <!-- Full Name -->
-          <div style="margin-bottom: 0.85rem;">
-            <label
-              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
-              YOUR FULL NAME <span style="color: var(--secondary);">*</span>
-            </label>
-            <div style="position: relative;">
-              <i class="fas fa-user"
-                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--secondary);"></i>
-              <input type="text" id="user-signup-name" class="form-control" placeholder="e.g. Pritesh Patel" required
-                style="padding-left: 2.5rem;" autocomplete="name">
-            </div>
-          </div>
-
-          <!-- Mobile Phone Number -->
-          <div style="margin-bottom: 0.85rem;">
-            <label
-              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
-              MOBILE PHONE NUMBER (10 Digits) <span style="color: var(--secondary);">*</span>
-            </label>
-            <div class="phone-input-wrap">
-              <div class="phone-prefix-badge" aria-hidden="true">
-                <svg class="phone-flag-svg" viewBox="0 0 640 480" width="20" height="14"
-                  style="border-radius:2px; display:inline-block; vertical-align:middle; flex-shrink:0; box-shadow:0 0 1px rgba(0,0,0,0.6);"
-                  aria-hidden="true">
-                  <path fill="#FF9933" d="M0 0h640v160H0z" />
-                  <path fill="#FFFFFF" d="M0 160h640v160H0z" />
-                  <path fill="#128807" d="M0 320h640v160H0z" />
-                  <circle cx="320" cy="240" r="40" fill="none" stroke="#000080" stroke-width="8" />
-                </svg>
-                <span class="phone-prefix-code">+91</span>
-                <span class="phone-prefix-sep"></span>
-              </div>
-              <input type="tel" id="user-signup-phone" class="form-control phone-input-field"
-                placeholder="10-digit Mobile Number" required maxlength="10" minlength="10" inputmode="numeric"
-                pattern="[0-9]{10}" autocomplete="tel">
-            </div>
-          </div>
-
-          <!-- Email (Optional) -->
-          <div style="margin-bottom: 0.85rem;">
-            <label
-              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
-              EMAIL ADDRESS <span style="font-weight: 400; font-size: 0.72rem; color: var(--text-dim);">(Optional)</span>
-            </label>
-            <div style="position: relative;">
-              <i class="fas fa-envelope"
-                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--text-muted);"></i>
-              <input type="email" id="user-signup-email" class="form-control" placeholder="e.g. name@example.com"
-                style="padding-left: 2.5rem;" autocomplete="email">
-            </div>
-          </div>
-
-          <!-- Password -->
-          <div style="margin-bottom: 0.85rem;">
-            <label
-              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
-              CREATE PASSWORD <span style="color: var(--secondary);">*</span>
-            </label>
-            <div style="position: relative;">
-              <i class="fas fa-lock"
-                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--secondary);"></i>
-              <input type="password" id="user-signup-password" class="form-control" placeholder="Create password (min 4 characters)"
-                required minlength="4" style="padding-left: 2.5rem; padding-right: 2.5rem;" autocomplete="new-password">
-              <button type="button" id="user-signup-toggle-password"
-                style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.9rem;"
-                title="Toggle Password visibility">
-                <i class="fas fa-eye" id="user-signup-password-eye"></i>
-              </button>
-            </div>
-          </div>
-
-          <!-- Confirm Password -->
-          <div style="margin-bottom: 1rem;">
-            <label
-              style="font-size: 0.78rem; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 0.35rem;">
-              CONFIRM PASSWORD <span style="color: var(--secondary);">*</span>
-            </label>
-            <div style="position: relative;">
-              <i class="fas fa-shield-halved"
-                style="position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--secondary);"></i>
-              <input type="password" id="user-signup-confirm-password" class="form-control" placeholder="Re-enter password"
-                required minlength="4" style="padding-left: 2.5rem; padding-right: 2.5rem;" autocomplete="new-password">
-              <button type="button" id="user-signup-toggle-confirm"
-                style="position: absolute; right: 12px; top: 50%; transform: translateY(-50%); background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 0.9rem;"
-                title="Toggle Confirm Password visibility">
-                <i class="fas fa-eye" id="user-signup-confirm-eye"></i>
-              </button>
-            </div>
-          </div>
-
-          <!-- Remember Me on this Device option -->
-          <div
-            style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.15rem; font-size: 0.8rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); padding: 0.45rem 0.75rem; border-radius: 8px;">
-            <label
-              style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; user-select: none; margin: 0;">
-              <input type="checkbox" id="user-signup-remember" checked
-                style="accent-color: var(--secondary); width: 16px; height: 16px; cursor: pointer;">
-              <span style="color: #e2e8f0; font-size: 0.78rem; font-weight: 500;">Remember me on this device</span>
-            </label>
-            <span style="font-size: 0.72rem; color: #10b981; font-weight: 600;"><i class="fas fa-check-double"></i>
-              Instant Access</span>
-          </div>
-
-          <button type="submit" id="user-signup-submit" class="btn btn-amber"
-            style="width: 100%; justify-content: center; font-size: 0.95rem; font-weight: 700; box-shadow: 0 4px 20px rgba(255, 153, 0, 0.35);">
-            <i class="fas fa-user-plus"></i> Create Account & Sign In
-          </button>
-
-          <div style="text-align: center; margin-top: 1rem; font-size: 0.82rem; color: var(--text-muted);">
-            Already have an account? <a href="javascript:void(0)" id="link-goto-login"
-              style="color: var(--primary); font-weight: 700; text-decoration: underline;">Login Here</a>
-          </div>
         </form>
       </div>
 
@@ -1696,7 +1587,7 @@
         <i class="fas fa-circle-check" style="color: #10b981; font-size: 1.1rem; flex-shrink: 0;"></i>
         <div>
           <strong style="color:#fff; display:block; margin-bottom:2px;">Logged In & Remembered on this Device</strong>
-          <span style="color: var(--text-muted);">You can open and use this website anytime without any signup or login
+          <span style="color: var(--text-muted);">You can open and use this website anytime without any login
             tension.</span>
         </div>
       </div>
@@ -1910,7 +1801,7 @@
     </div>
   </div>
 
-  <script src="script.js?v=20261130_v22"></script>
+  <script src="script.js?v=20261130_v23"></script>
 </body>
 
 </html>
