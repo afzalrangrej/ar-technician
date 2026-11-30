@@ -134,35 +134,90 @@ window.ARCloudSync = (function () {
     return JSON.parse(decodeURIComponent(escape(utf8)));
   }
 
+  let cloudQueue = Promise.resolve();
+  let lastCloudCallAt = 0;
+  let isCloudSyncing = false;
+
+  function enqueueCloud(fn) {
+    const task = cloudQueue.then(async () => {
+      const elapsed = Date.now() - lastCloudCallAt;
+      if (elapsed < 120) {
+        await new Promise(r => setTimeout(r, 120 - elapsed));
+      }
+      try {
+        return await fn();
+      } finally {
+        lastCloudCallAt = Date.now();
+      }
+    });
+    cloudQueue = task.catch(() => {});
+    return task;
+  }
+
+  async function cloudFetchWithRetry(url, options) {
+    return enqueueCloud(async () => {
+      const delays = [0, 400, 900, 1500];
+      for (let attempt = 0; attempt < delays.length; attempt++) {
+        if (delays[attempt] > 0) {
+          await new Promise(r => setTimeout(r, delays[attempt]));
+        }
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), 5500) : null;
+        try {
+          const res = await fetch(url, { ...(options || {}), signal: ctrl ? ctrl.signal : undefined });
+          if (timer) clearTimeout(timer);
+          if (res && res.ok) return res;
+          if (res && (res.status === 503 || res.status === 429 || res.status >= 500) && attempt < delays.length - 1) {
+            continue;
+          }
+          return res;
+        } catch (err) {
+          if (timer) clearTimeout(timer);
+          if (attempt === delays.length - 1) return null;
+        }
+      }
+      return null;
+    });
+  }
+
   async function getKey(key) {
     try {
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const t = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
-      const metaRes = await fetch(`${GET_BASE}/${key}_meta`, { signal: ctrl ? ctrl.signal : undefined });
-      if (t) clearTimeout(t);
+      const metaRes = await cloudFetchWithRetry(`${GET_BASE}/${key}_meta`);
       if (metaRes && metaRes.ok) {
-        const metaVal = await metaRes.json();
+        const metaVal = await metaRes.json().catch(() => null);
         if (typeof metaVal === 'string' && metaVal.includes('_')) {
           const count = parseInt(metaVal.split('_')[0], 10);
           if (!isNaN(count) && count > 0 && count <= 60) {
-            const chunkPromises = [];
+            let joined = '';
             for (let i = 0; i < count; i++) {
-              chunkPromises.push(
-                fetch(`${GET_BASE}/${key}_c${i}`).then(r => (r && r.ok ? r.json() : '')).catch(() => '')
-              );
+              const cRes = await cloudFetchWithRetry(`${GET_BASE}/${key}_c${i}`);
+              if (!cRes || !cRes.ok) return null;
+              const cVal = await cRes.json().catch(() => '');
+              if (typeof cVal !== 'string' || !cVal) return null;
+              joined += cVal;
             }
-            const chunks = await Promise.all(chunkPromises);
-            const joined = chunks.map(c => (typeof c === 'string' ? c : '')).join('');
             if (joined) return fromB64Url(joined);
           } else if (count === 0) {
             return [];
           }
         }
       }
+      // Fallback: direct sequential chunk scan if _meta failed or was empty
+      let scanned = '';
+      for (let i = 0; i < 16; i++) {
+        const sRes = await cloudFetchWithRetry(`${GET_BASE}/${key}_c${i}`);
+        if (!sRes || !sRes.ok) break;
+        const sVal = await sRes.json().catch(() => '');
+        if (typeof sVal !== 'string' || !sVal) break;
+        scanned += sVal;
+      }
+      if (scanned) {
+        try { return fromB64Url(scanned); } catch (e) {}
+      }
       // Fallback for single-segment small value
-      const res = await fetch(`${GET_BASE}/${key}`);
+      const res = await cloudFetchWithRetry(`${GET_BASE}/${key}`);
       if (!res || !res.ok) return null;
-      const val = await res.json();
+      const val = await res.json().catch(() => null);
       if (!val || typeof val !== 'string') return null;
       return fromB64Url(val);
     } catch (e) {
@@ -179,14 +234,15 @@ window.ARCloudSync = (function () {
         chunks.push(encoded.slice(i, i + CHUNK_SIZE));
       }
       if (chunks.length === 0) {
-        await fetch(`${SET_BASE}/${key}_meta/0_${Date.now()}`, { method: 'POST' });
+        await cloudFetchWithRetry(`${SET_BASE}/${key}_meta/0_${Date.now()}`, { method: 'POST' });
         return true;
       }
-      await Promise.all(chunks.map((chunk, idx) =>
-        fetch(`${SET_BASE}/${key}_c${idx}/${chunk}`, { method: 'POST' })
-      ));
-      await fetch(`${SET_BASE}/${key}_meta/${chunks.length}_${Date.now()}`, { method: 'POST' });
-      return true;
+      for (let idx = 0; idx < chunks.length; idx++) {
+        const res = await cloudFetchWithRetry(`${SET_BASE}/${key}_c${idx}/${chunks[idx]}`, { method: 'POST' });
+        if (!res || !res.ok) return false;
+      }
+      const metaRes = await cloudFetchWithRetry(`${SET_BASE}/${key}_meta/${chunks.length}_${Date.now()}`, { method: 'POST' });
+      return !!(metaRes && metaRes.ok);
     } catch (e) {
       return false;
     }
@@ -269,15 +325,15 @@ window.ARCloudSync = (function () {
   }
 
   async function syncAllFromCloud() {
+    if (isCloudSyncing) return;
+    isCloudSyncing = true;
     try {
-      const [cloudBookings, deletedOrders, cloudAccounts, deletedCusts, cloudNotices, cloudBroadcast] = await Promise.all([
-        getKey('bookings'),
-        getKey('deleted_orders'),
-        getKey('accounts'),
-        getKey('deleted_custs'),
-        getKey('notices'),
-        getKey('broadcast')
-      ]);
+      const cloudBookings = await getKey('bookings');
+      const deletedOrders = await getKey('deleted_orders');
+      const cloudAccounts = await getKey('accounts');
+      const deletedCusts = await getKey('deleted_custs');
+      const cloudNotices = await getKey('notices');
+      const cloudBroadcast = await getKey('broadcast');
 
       const delOrderSet = new Set((Array.isArray(deletedOrders) ? deletedOrders : []).map(x => String(x).toUpperCase()));
       const delCustSet = new Set((Array.isArray(deletedCusts) ? deletedCusts : []).map(x => String(x)));
@@ -360,15 +416,15 @@ window.ARCloudSync = (function () {
       if (typeof window.syncCustomerCodeVisibility === 'function') window.syncCustomerCodeVisibility();
       if (typeof initUserNoticeBoard === 'function') initUserNoticeBoard();
       if (typeof initLiveBroadcast === 'function') initLiveBroadcast();
-    } catch (e) {}
+    } catch (e) {} finally {
+      isCloudSyncing = false;
+    }
   }
 
   async function pushBookingsFromLocal() {
     try {
-      const [cloudBookings, deletedOrders] = await Promise.all([
-        getKey('bookings'),
-        getKey('deleted_orders')
-      ]);
+      const cloudBookings = await getKey('bookings');
+      const deletedOrders = await getKey('deleted_orders');
       const delSet = new Set((Array.isArray(deletedOrders) ? deletedOrders : []).map(x => String(x).toUpperCase()));
       const local = JSON.parse(localStorage.getItem('ar_local_bookings') || '[]');
       const map = new Map();
@@ -397,10 +453,8 @@ window.ARCloudSync = (function () {
 
   async function pushAccountsFromLocal() {
     try {
-      const [cloudAccts, deletedCusts] = await Promise.all([
-        getKey('accounts'),
-        getKey('deleted_custs')
-      ]);
+      const cloudAccts = await getKey('accounts');
+      const deletedCusts = await getKey('deleted_custs');
       const delSet = new Set((Array.isArray(deletedCusts) ? deletedCusts : []).map(x => String(x)));
       const localAccts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
       const map = new Map();
@@ -461,7 +515,7 @@ window.ARCloudSync = (function () {
       const ratings = merged.map(f => Number(f.rating)).filter(n => !isNaN(n) && n > 0 && n <= 5);
       const cnt = ratings.length;
       const avgStr = cnt > 0 ? (Math.round((ratings.reduce((a, b) => a + b, 0) / cnt) * 10) / 10).toFixed(1) : '0.0';
-      await fetch(`${SET_BASE}/rating/${encodeURIComponent(avgStr + '|' + cnt)}`, { method: 'POST' }).catch(() => {});
+      await cloudFetchWithRetry(`${SET_BASE}/rating/${encodeURIComponent(avgStr + '|' + cnt)}`, { method: 'POST' });
     } catch (e) {}
   }
 
@@ -1449,7 +1503,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (document.visibilityState !== 'hidden') {
         window.ARCloudSync.syncAllFromCloud();
       }
-    }, 10000);
+    }, 20000);
   }
 });
 

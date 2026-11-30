@@ -3714,34 +3714,88 @@
         return JSON.parse(decodeURIComponent(escape(atob(b64))));
       }
 
+      let cloudQueue = Promise.resolve();
+      let lastCloudCallAt = 0;
+
+      function enqueueCloud(fn) {
+        const task = cloudQueue.then(async () => {
+          const elapsed = Date.now() - lastCloudCallAt;
+          if (elapsed < 120) {
+            await new Promise(r => setTimeout(r, 120 - elapsed));
+          }
+          try {
+            return await fn();
+          } finally {
+            lastCloudCallAt = Date.now();
+          }
+        });
+        cloudQueue = task.catch(() => {});
+        return task;
+      }
+
+      async function cloudFetchWithRetry(url, options) {
+        return enqueueCloud(async () => {
+          const delays = [0, 400, 900, 1500];
+          for (let attempt = 0; attempt < delays.length; attempt++) {
+            if (delays[attempt] > 0) {
+              await new Promise(r => setTimeout(r, delays[attempt]));
+            }
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = ctrl ? setTimeout(() => ctrl.abort(), 5500) : null;
+            try {
+              const res = await fetch(url, { ...(options || {}), signal: ctrl ? ctrl.signal : undefined });
+              if (timer) clearTimeout(timer);
+              if (res && res.ok) return res;
+              if (res && (res.status === 503 || res.status === 429 || res.status >= 500) && attempt < delays.length - 1) {
+                continue;
+              }
+              return res;
+            } catch (err) {
+              if (timer) clearTimeout(timer);
+              if (attempt === delays.length - 1) return null;
+            }
+          }
+          return null;
+        });
+      }
+
       async function getKey(key) {
         try {
-          const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const t = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
-          const metaRes = await fetch(`${GET_BASE}/${key}_meta`, { signal: ctrl ? ctrl.signal : undefined });
-          if (t) clearTimeout(t);
+          const metaRes = await cloudFetchWithRetry(`${GET_BASE}/${key}_meta`);
           if (metaRes && metaRes.ok) {
-            const metaVal = await metaRes.json();
+            const metaVal = await metaRes.json().catch(() => null);
             if (typeof metaVal === 'string' && metaVal.includes('_')) {
               const count = parseInt(metaVal.split('_')[0], 10);
               if (!isNaN(count) && count > 0 && count <= 60) {
-                const chunkPromises = [];
+                let joined = '';
                 for (let i = 0; i < count; i++) {
-                  chunkPromises.push(
-                    fetch(`${GET_BASE}/${key}_c${i}`).then(r => (r && r.ok ? r.json() : '')).catch(() => '')
-                  );
+                  const cRes = await cloudFetchWithRetry(`${GET_BASE}/${key}_c${i}`);
+                  if (!cRes || !cRes.ok) return null;
+                  const cVal = await cRes.json().catch(() => '');
+                  if (typeof cVal !== 'string' || !cVal) return null;
+                  joined += cVal;
                 }
-                const chunks = await Promise.all(chunkPromises);
-                const joined = chunks.map(c => (typeof c === 'string' ? c : '')).join('');
                 if (joined) return fromB64Url(joined);
               } else if (count === 0) {
                 return [];
               }
             }
           }
-          const r = await fetch(`${GET_BASE}/${key}`);
+          // Fallback: direct sequential chunk scan if _meta failed or was empty
+          let scanned = '';
+          for (let i = 0; i < 16; i++) {
+            const sRes = await cloudFetchWithRetry(`${GET_BASE}/${key}_c${i}`);
+            if (!sRes || !sRes.ok) break;
+            const sVal = await sRes.json().catch(() => '');
+            if (typeof sVal !== 'string' || !sVal) break;
+            scanned += sVal;
+          }
+          if (scanned) {
+            try { return fromB64Url(scanned); } catch (e) {}
+          }
+          const r = await cloudFetchWithRetry(`${GET_BASE}/${key}`);
           if (!r || !r.ok) return null;
-          const v = await r.json();
+          const v = await r.json().catch(() => null);
           return (v && typeof v === 'string') ? fromB64Url(v) : null;
         } catch (e) { return null; }
       }
@@ -3755,14 +3809,15 @@
             chunks.push(encoded.slice(i, i + CHUNK_SIZE));
           }
           if (chunks.length === 0) {
-            await fetch(`${SET_BASE}/${key}_meta/0_${Date.now()}`, { method: 'POST' });
+            await cloudFetchWithRetry(`${SET_BASE}/${key}_meta/0_${Date.now()}`, { method: 'POST' });
             return true;
           }
-          await Promise.all(chunks.map((chunk, idx) =>
-            fetch(`${SET_BASE}/${key}_c${idx}/${chunk}`, { method: 'POST' })
-          ));
-          await fetch(`${SET_BASE}/${key}_meta/${chunks.length}_${Date.now()}`, { method: 'POST' });
-          return true;
+          for (let idx = 0; idx < chunks.length; idx++) {
+            const res = await cloudFetchWithRetry(`${SET_BASE}/${key}_c${idx}/${chunks[idx]}`, { method: 'POST' });
+            if (!res || !res.ok) return false;
+          }
+          const metaRes = await cloudFetchWithRetry(`${SET_BASE}/${key}_meta/${chunks.length}_${Date.now()}`, { method: 'POST' });
+          return !!(metaRes && metaRes.ok);
         } catch (e) { return false; }
       }
 
@@ -4411,7 +4466,7 @@
       refreshAll();
       loadAdminMood();
       if (!liveOrdersInterval) {
-        liveOrdersInterval = setInterval(autoCheckNewOrders, 4000);
+        liveOrdersInterval = setInterval(autoCheckNewOrders, 12000);
       }
     }
 
@@ -4868,19 +4923,24 @@
       }, 1250);
     }
 
+    let isCheckingOrders = false;
     async function autoCheckNewOrders() {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden' || isCheckingOrders) return;
+      isCheckingOrders = true;
       try {
         const prevCount = (allOrders || []).length;
         const prevNewestCode = allOrders && allOrders[0] ? (allOrders[0].tracking_code || allOrders[0].id) : '';
-        await Promise.allSettled([fetchOrders(), fetchCustomers()]);
+        await fetchOrders();
+        await fetchCustomers();
         fetchStats();
         const newestCode = allOrders && allOrders[0] ? (allOrders[0].tracking_code || allOrders[0].id) : '';
         if (allOrders.length > prevCount && prevCount > 0 && newestCode !== prevNewestCode) {
           playAlertChime();
           showToast(`🔔 New Customer Request from ${allOrders[0].customer_name || 'Customer'}! (${allOrders[0].device_name || 'Repair'})`, 'notify');
         }
-      } catch (e) { }
+      } catch (e) { } finally {
+        isCheckingOrders = false;
+      }
     }
 
     async function fetchStats() {
@@ -4986,10 +5046,8 @@
       let deletedOrderSet = new Set();
       try {
         if (window.AdminCloudSync) {
-          const [cb, delOrders] = await Promise.all([
-            window.AdminCloudSync.getKey('bookings'),
-            window.AdminCloudSync.getKey('deleted_orders')
-          ]);
+          const cb = await window.AdminCloudSync.getKey('bookings');
+          const delOrders = await window.AdminCloudSync.getKey('deleted_orders');
           if (Array.isArray(delOrders)) {
             deletedOrderSet = new Set(delOrders.map(x => String(x).toUpperCase()));
           }
@@ -5049,12 +5107,30 @@
       let deletedCustSet = new Set();
       try {
         if (window.AdminCloudSync) {
-          const [ca, delC] = await Promise.all([
-            window.AdminCloudSync.getKey('accounts'),
-            window.AdminCloudSync.getKey('deleted_custs')
-          ]);
+          const ca = await window.AdminCloudSync.getKey('accounts');
+          const delC = await window.AdminCloudSync.getKey('deleted_custs');
           if (Array.isArray(delC)) deletedCustSet = new Set(delC.map(x => String(x)));
-          if (Array.isArray(ca)) cloudAccounts = ca.map(window.AdminCloudSync.expandAccount);
+          if (Array.isArray(ca)) {
+            cloudAccounts = ca.map(window.AdminCloudSync.expandAccount);
+            try {
+              const localAcctsRaw = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
+              const acctMap = new Map();
+              const addLocalAcct = (a) => {
+                const digits = String(a && a.phone || '').replace(/\D/g, '').slice(-10);
+                if (!digits || deletedCustSet.has(digits) || (a.id && deletedCustSet.has(String(a.id)))) return;
+                const ex = acctMap.get(digits);
+                if (!ex) acctMap.set(digits, a);
+                else {
+                  const llNew = new Date(a.last_login || a.created_at || 0).getTime() || 0;
+                  const llOld = new Date(ex.last_login || ex.created_at || 0).getTime() || 0;
+                  acctMap.set(digits, llNew >= llOld ? { ...ex, ...a } : { ...a, ...ex });
+                }
+              };
+              if (Array.isArray(localAcctsRaw)) localAcctsRaw.forEach(addLocalAcct);
+              cloudAccounts.forEach(addLocalAcct);
+              localStorage.setItem('ar_customer_accounts', JSON.stringify(Array.from(acctMap.values())));
+            } catch (e) {}
+          }
         }
       } catch (e) {}
 
@@ -5091,13 +5167,15 @@
             total_orders: Math.max(Number(c.total_orders || 0), matchingOrdersCount)
           });
         } else {
+          const tNew = new Date(recordLoginTime || 0).getTime() || 0;
+          const tOld = new Date(existing.login_time || 0).getTime() || 0;
           customerMap.set(key, {
             ...existing,
             id: existing.id || c.id,
             name: existing.name || c.name,
             email: existing.email || c.email,
             address: existing.address || c.address,
-            login_time: recordLoginTime || existing.login_time || '',
+            login_time: tNew >= tOld ? (recordLoginTime || existing.login_time || '') : (existing.login_time || ''),
             total_orders: Math.max(existing.total_orders || 0, Number(c.total_orders || 0), matchingOrdersCount)
           });
         }
