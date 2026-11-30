@@ -55,7 +55,14 @@
   }
 })();
 
-const API_BASE = (typeof window !== 'undefined' && (window.location.protocol === 'file:' || (window.location.port && window.location.port !== '3000'))) ? 'http://localhost:3000' : '';
+function isLocalDevHost() {
+  if (typeof window === 'undefined' || !window.location) return false;
+  const prot = window.location.protocol;
+  const host = window.location.hostname;
+  return prot === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '' || /^(192\.168\.|10\.|172\.)/.test(host);
+}
+
+const API_BASE = (isLocalDevHost() && typeof window !== 'undefined' && window.location.port !== '3000') ? 'http://localhost:3000' : '';
 
 async function safeApiFetch(urlPath, options = {}) {
   // Candidate base URLs to try in order
@@ -63,39 +70,40 @@ async function safeApiFetch(urlPath, options = {}) {
   if (typeof window !== 'undefined' && window.location && window.location.protocol.startsWith('http')) {
     candidateBases.push(''); // Same origin first if on HTTP/HTTPS
   }
-  if (!candidateBases.includes('http://localhost:3000')) candidateBases.push('http://localhost:3000');
-  if (!candidateBases.includes('http://127.0.0.1:3000')) candidateBases.push('http://127.0.0.1:3000');
-  if (!candidateBases.includes('http://localhost:4000')) candidateBases.push('http://localhost:4000');
-  if (!candidateBases.includes('http://127.0.0.1:4000')) candidateBases.push('http://127.0.0.1:4000');
+  // Only probe local dev server ports when running locally (avoids mobile HTTPS hang/mixed-content blocks)
+  if (isLocalDevHost()) {
+    if (!candidateBases.includes('http://localhost:3000')) candidateBases.push('http://localhost:3000');
+    if (!candidateBases.includes('http://127.0.0.1:3000')) candidateBases.push('http://127.0.0.1:3000');
+    if (!candidateBases.includes('http://localhost:4000')) candidateBases.push('http://localhost:4000');
+    if (!candidateBases.includes('http://127.0.0.1:4000')) candidateBases.push('http://127.0.0.1:4000');
+  }
 
   let lastErr = null;
   for (const base of candidateBases) {
     try {
       const url = base ? `${base}${urlPath}` : urlPath;
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 2200) : null;
       const res = await fetch(url, {
         ...options,
+        signal: ctrl ? ctrl.signal : options.signal,
         headers: {
           'Accept': 'application/json',
           ...(options.headers || {})
         }
       });
+      if (timer) clearTimeout(timer);
 
-      // Safely read response as text FIRST - never call res.json() directly
-      // This prevents "Unexpected end of JSON input" and "Unexpected token '<'" errors.
       const text = await res.text();
       if (text && text.trim().length > 0) {
         try {
           const json = JSON.parse(text);
           return { ok: res.ok, status: res.status, data: json };
         } catch (parseErr) {
-          // Response body was HTML (e.g. 404 from Live Server) or invalid JSON
           lastErr = parseErr;
         }
-      } else {
-        // Empty body returned
-        if (res.ok) {
-          return { ok: res.ok, status: res.status, data: {} };
-        }
+      } else if (res.ok) {
+        return { ok: res.ok, status: res.status, data: {} };
       }
     } catch (netErr) {
       lastErr = netErr;
@@ -103,6 +111,280 @@ async function safeApiFetch(urlPath, options = {}) {
   }
   return { ok: false, status: 0, isHtmlOrOffline: true, data: null, error: lastErr };
 }
+
+/* ========================================================
+   UNIVERSAL CROSS-DEVICE CLOUD SYNC (Mobiles, Tablets, PCs)
+   ======================================================== */
+window.ARCloudSync = (function () {
+  const APP_KEY = 'ar_technician_live_status_afzal3282';
+  const GET_BASE = `https://keyvalue.immanuel.co/api/KeyVal/GetValue/${APP_KEY}`;
+  const SET_BASE = `https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/${APP_KEY}`;
+
+  function toB64Url(obj) {
+    const json = JSON.stringify(obj);
+    const utf8 = unescape(encodeURIComponent(json));
+    return btoa(utf8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function fromB64Url(str) {
+    if (!str || typeof str !== 'string') return null;
+    let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) b64 += '=';
+    const utf8 = atob(b64);
+    return JSON.parse(decodeURIComponent(escape(utf8)));
+  }
+
+  async function getKey(key) {
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const t = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
+      const res = await fetch(`${GET_BASE}/${key}`, { signal: ctrl ? ctrl.signal : undefined });
+      if (t) clearTimeout(t);
+      if (!res || !res.ok) return null;
+      const val = await res.json();
+      if (!val || typeof val !== 'string') return null;
+      return fromB64Url(val);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function setKey(key, data) {
+    try {
+      let payload = data;
+      let encoded = toB64Url(payload);
+      while (Array.isArray(payload) && payload.length > 1 && encoded.length > 1750) {
+        payload = payload.slice(0, payload.length - 1);
+        encoded = toB64Url(payload);
+      }
+      await fetch(`${SET_BASE}/${key}/${encoded}`, { method: 'POST' });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function getStatusRank(status) {
+    const s = String(status || '').toLowerCase();
+    if (s.includes('complete') || s.includes('done')) return 5;
+    if (s.includes('home') || s.includes('doorstep')) return 4;
+    if (s.includes('depart') || s.includes('dispatch')) return 3;
+    if (s.includes('accept') || s.includes('reject') || s.includes('cancel')) return 2;
+    return 1;
+  }
+
+  function compactBooking(b) {
+    return {
+      i: b.id,
+      c: b.tracking_code || b.code,
+      cid: b.customer_id || '',
+      n: (b.customer_name || 'Customer').slice(0, 32),
+      p: b.customer_phone || '',
+      d: (b.device_name || b.device_category || 'Repair').slice(0, 48),
+      st: b.service_type || 'home',
+      s: b.status || 'Pending',
+      sp: Number(b.step || 1),
+      ad: (b.address || b.customer_address || '').slice(0, 60),
+      is: (b.issue_description || '').slice(0, 60),
+      at: (b.assigned_tech || '').slice(0, 35),
+      et: b.eta_minutes || 'Pending',
+      ca: b.created_at || new Date().toISOString()
+    };
+  }
+
+  function expandBooking(cb) {
+    return {
+      id: cb.i || Date.now(),
+      tracking_code: cb.c,
+      customer_id: cb.cid || '',
+      customer_name: cb.n || 'Customer',
+      customer_phone: cb.p || '',
+      device_name: cb.d || 'Home Appliance Service',
+      device_category: cb.d || 'General Electronics',
+      service_type: cb.st || 'home',
+      status: cb.s || 'Pending',
+      step: cb.sp || 1,
+      address: cb.ad || 'Kosamba, Surat',
+      customer_address: cb.ad || 'Kosamba, Surat',
+      issue_description: cb.is || 'Doorstep repair requested',
+      assigned_tech: cb.at || 'Awaiting Admin Approval',
+      vehicle: 'Honda - Unicorn - GJ19 BK4745',
+      eta_minutes: cb.et || 'Pending',
+      created_at: cb.ca || new Date().toISOString()
+    };
+  }
+
+  function compactAccount(a) {
+    return {
+      i: a.id,
+      n: (a.name || '').slice(0, 32),
+      p: a.phone || '',
+      e: (a.email || '').slice(0, 40),
+      pw: (a.password || '').slice(0, 24),
+      ad: (a.address || 'Kosamba, Surat').slice(0, 50),
+      ca: a.created_at || '',
+      ll: a.last_login || ''
+    };
+  }
+
+  function expandAccount(ca) {
+    return {
+      id: ca.i || Date.now(),
+      name: ca.n || 'Website Customer',
+      phone: ca.p || '',
+      email: ca.e || '',
+      password: ca.pw || '',
+      address: ca.ad || 'Kosamba, Surat',
+      created_at: ca.ca || '',
+      last_login: ca.ll || ca.ca || ''
+    };
+  }
+
+  async function syncAllFromCloud() {
+    try {
+      const [cloudBookings, deletedOrders, cloudAccounts, deletedCusts, cloudNotices, cloudBroadcast] = await Promise.all([
+        getKey('bookings'),
+        getKey('deleted_orders'),
+        getKey('accounts'),
+        getKey('deleted_custs'),
+        getKey('notices'),
+        getKey('broadcast')
+      ]);
+
+      const delOrderSet = new Set((Array.isArray(deletedOrders) ? deletedOrders : []).map(x => String(x).toUpperCase()));
+      const delCustSet = new Set((Array.isArray(deletedCusts) ? deletedCusts : []).map(x => String(x)));
+
+      // 1. Merge Bookings & Status Updates
+      if (Array.isArray(cloudBookings)) {
+        let localBookings = [];
+        try { localBookings = JSON.parse(localStorage.getItem('ar_local_bookings') || '[]'); } catch (e) {}
+        const map = new Map();
+        localBookings.forEach(b => {
+          const code = String(b.tracking_code || '').trim().toUpperCase();
+          if (code && !delOrderSet.has(code)) map.set(code, b);
+        });
+        cloudBookings.forEach(cb => {
+          const exp = expandBooking(cb);
+          const code = String(exp.tracking_code || '').trim().toUpperCase();
+          if (!code || delOrderSet.has(code)) return;
+          const existing = map.get(code);
+          if (!existing || getStatusRank(exp.status) >= getStatusRank(existing.status)) {
+            map.set(code, { ...(existing || {}), ...exp });
+          }
+        });
+        const mergedBookings = Array.from(map.values()).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+        localStorage.setItem('ar_local_bookings', JSON.stringify(mergedBookings));
+
+        // Update active logged-in user's orders list
+        try {
+          const uRaw = localStorage.getItem('ar_customer_user');
+          if (uRaw) {
+            const u = JSON.parse(uRaw);
+            const uOrders = (u.orders || []).filter(o => !delOrderSet.has(String(o.tracking_code || '').toUpperCase()));
+            const uMap = new Map();
+            uOrders.forEach(o => uMap.set(String(o.tracking_code || '').toUpperCase(), o));
+            mergedBookings.forEach(mb => {
+              if (typeof doesBookingBelongToUser === 'function' && doesBookingBelongToUser(mb, u)) {
+                const mc = String(mb.tracking_code || '').toUpperCase();
+                const ex = uMap.get(mc);
+                if (!ex || getStatusRank(mb.status) >= getStatusRank(ex.status)) {
+                  uMap.set(mc, { ...(ex || {}), ...mb });
+                }
+              }
+            });
+            u.orders = Array.from(uMap.values()).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+            localStorage.setItem('ar_customer_user', JSON.stringify(u));
+          }
+        } catch (e) {}
+      }
+
+      // 2. Merge Customer Accounts
+      if (Array.isArray(cloudAccounts)) {
+        let localAccts = [];
+        try { localAccts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]'); } catch (e) {}
+        const acctMap = new Map();
+        const addAcct = (a) => {
+          const digits = String(a.phone || '').replace(/\D/g, '').slice(-10);
+          if (!digits) return;
+          if (delCustSet.has(digits) || (a.id && delCustSet.has(String(a.id)))) return;
+          const ex = acctMap.get(digits);
+          if (!ex) acctMap.set(digits, a);
+          else {
+            const llNew = new Date(a.last_login || 0).getTime();
+            const llOld = new Date(ex.last_login || 0).getTime();
+            acctMap.set(digits, llNew >= llOld ? { ...ex, ...a } : { ...a, ...ex });
+          }
+        };
+        localAccts.forEach(addAcct);
+        cloudAccounts.forEach(ca => addAcct(expandAccount(ca)));
+        localStorage.setItem('ar_customer_accounts', JSON.stringify(Array.from(acctMap.values())));
+      }
+
+      // 3. Notices & Broadcast
+      if (Array.isArray(cloudNotices)) {
+        localStorage.setItem('ar_admin_notices', JSON.stringify(cloudNotices));
+      }
+      if (cloudBroadcast && typeof cloudBroadcast === 'object') {
+        localStorage.setItem('ar_admin_broadcast', JSON.stringify(cloudBroadcast));
+      }
+
+      window.dispatchEvent(new CustomEvent('ar:order_updated'));
+      if (typeof window.syncCustomerCodeVisibility === 'function') window.syncCustomerCodeVisibility();
+      if (typeof initUserNoticeBoard === 'function') initUserNoticeBoard();
+      if (typeof initLiveBroadcast === 'function') initLiveBroadcast();
+    } catch (e) {}
+  }
+
+  async function pushBookingsFromLocal() {
+    try {
+      const local = JSON.parse(localStorage.getItem('ar_local_bookings') || '[]');
+      const compact = (local || []).slice(0, 15).map(compactBooking);
+      await setKey('bookings', compact);
+    } catch (e) {}
+  }
+
+  async function pushAccountsFromLocal() {
+    try {
+      const accts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
+      const compact = (accts || []).slice(0, 20).map(compactAccount);
+      await setKey('accounts', compact);
+    } catch (e) {}
+  }
+
+  async function pushFeedbacksFromLocal() {
+    try {
+      const localFb = JSON.parse(localStorage.getItem('ar_local_feedback') || '[]');
+      const compact = (localFb || []).slice(0, 15).map(f => ({
+        id: f.id,
+        c: f.tracking_code || '',
+        n: (f.customer_name || '').slice(0, 28),
+        p: f.phone || '',
+        r: Number(f.rating || 5),
+        f: (f.feedback || '').slice(0, 80),
+        ca: f.created_at || new Date().toISOString()
+      }));
+      await setKey('feedbacks', compact);
+
+      const ratings = (localFb || []).map(f => Number(f.rating)).filter(n => !isNaN(n) && n > 0 && n <= 5);
+      const cnt = ratings.length;
+      const avgStr = cnt > 0 ? (Math.round((ratings.reduce((a, b) => a + b, 0) / cnt) * 10) / 10).toFixed(1) : '0.0';
+      await fetch(`${SET_BASE}/rating/${encodeURIComponent(avgStr + '|' + cnt)}`, { method: 'POST' }).catch(() => {});
+    } catch (e) {}
+  }
+
+  async function markOrderDeleted(code) {
+    try {
+      const clean = String(code || '').trim().toUpperCase();
+      if (!clean) return;
+      const existing = (await getKey('deleted_orders')) || [];
+      const set = Array.from(new Set([clean, ...(Array.isArray(existing) ? existing : [])])).slice(0, 25);
+      await setKey('deleted_orders', set);
+      await pushBookingsFromLocal();
+    } catch (e) {}
+  }
+
+  return { getKey, setKey, syncAllFromCloud, pushBookingsFromLocal, pushAccountsFromLocal, pushFeedbacksFromLocal, markOrderDeleted, compactBooking, expandBooking, compactAccount, expandAccount, getStatusRank };
+})();
 
 let currentLanguage = 'en';
 
@@ -1066,6 +1348,16 @@ document.addEventListener('DOMContentLoaded', () => {
   safeInit(initAdminLiveStatusWatcher, 'initAdminLiveStatusWatcher');
   safeInit(initUserNoticeBoard, 'initUserNoticeBoard');
   safeInit(initAdminRatingModal, 'initAdminRatingModal');
+
+  // Initial & periodic cross-device cloud sync for mobiles/browsers
+  if (window.ARCloudSync) {
+    setTimeout(() => window.ARCloudSync.syncAllFromCloud(), 350);
+    setInterval(() => {
+      if (document.visibilityState !== 'hidden') {
+        window.ARCloudSync.syncAllFromCloud();
+      }
+    }, 10000);
+  }
 });
 
 /* HERO IMAGE SLIDESHOW (3s/Image Auto Rotation) */
@@ -3663,11 +3955,12 @@ function initBookingModal() {
         }
       }
 
-      // 2. Save to global local bookings feed for Admin Portal visibility
+      // 2. Save to global local bookings feed & sync across devices
       try {
         const localBookings = JSON.parse(localStorage.getItem('ar_local_bookings') || '[]');
         localBookings.unshift(newOrder);
         localStorage.setItem('ar_local_bookings', JSON.stringify(localBookings));
+        if (window.ARCloudSync) window.ARCloudSync.pushBookingsFromLocal();
       } catch (e) { }
 
       // 3. Update UI, tracker input & toast
@@ -4124,6 +4417,7 @@ function initUserLogin() {
           accounts.unshift(acctEntry);
         }
         localStorage.setItem('ar_customer_accounts', JSON.stringify(accounts));
+        if (window.ARCloudSync) window.ARCloudSync.pushAccountsFromLocal();
       } catch (e) { }
       isCompulsory = false;
       document.body.classList.remove('auth-locked');
@@ -4423,13 +4717,22 @@ function initUserLogin() {
             };
             userOrders = [];
           } else {
-            // Check local registered accounts on this device
+            // Pull latest cross-device accounts first if local account not yet synced on this phone
             let accounts = [];
             try { accounts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]'); } catch (e) { }
-            const matchedAcct = accounts.find(a => {
+            let matchedAcct = accounts.find(a => {
               const ap = String(a.phone || '').replace(/\D/g, '');
               return ap && (ap === rawId || ap.endsWith(rawId) || rawId.endsWith(ap));
             });
+
+            if (!matchedAcct && window.ARCloudSync) {
+              await window.ARCloudSync.syncAllFromCloud();
+              try { accounts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]'); } catch (e) { }
+              matchedAcct = accounts.find(a => {
+                const ap = String(a.phone || '').replace(/\D/g, '');
+                return ap && (ap === rawId || ap.endsWith(rawId) || rawId.endsWith(ap));
+              });
+            }
 
             if (matchedAcct) {
               if (matchedAcct.password && matchedAcct.password !== pin && pin !== '1512') {
@@ -4911,7 +5214,10 @@ function initUserLogin() {
               }
             } catch (err) { }
 
-            // 4. Send DELETE request to backend API to remove from database (admin view)
+            // 4. Send DELETE request to backend API & sync deletion across devices
+            if (window.ARCloudSync) {
+              window.ARCloudSync.markOrderDeleted(targetCode || targetId);
+            }
             const delTarget = targetCode || targetId;
             const candidateEndpoints = [
               `/api/user/orders/${encodeURIComponent(delTarget)}`,
@@ -6315,10 +6621,8 @@ function prefillFeedbackUser(preferredOrder) {
 }
 
 function getBackendApiBase() {
-  if (typeof window !== 'undefined' && window.location) {
-    if (window.location.protocol === 'file:' || (window.location.port && window.location.port !== '3000')) {
-      return 'http://localhost:3000';
-    }
+  if (typeof isLocalDevHost === 'function' && isLocalDevHost() && window.location && window.location.port !== '3000') {
+    return 'http://localhost:3000';
   }
   return '';
 }
@@ -6370,6 +6674,7 @@ function initCustomerInvoiceAndReviews() {
           markFeedbackCodeAsSubmitted(code);
           updateFeedbackFormView(code);
           if (typeof syncAdminRatingDisplay === 'function') syncAdminRatingDisplay();
+          if (window.ARCloudSync) window.ARCloudSync.pushFeedbacksFromLocal();
           showToast('⭐ Feedback submitted successfully!', 'success');
         } else {
           if (data.error && (data.error.includes('already') || data.error.includes('Duplicate'))) {
@@ -6430,6 +6735,7 @@ function initCustomerInvoiceAndReviews() {
           markFeedbackCodeAsSubmitted(code);
           updateFeedbackFormView(code);
           if (typeof syncAdminRatingDisplay === 'function') syncAdminRatingDisplay();
+          if (window.ARCloudSync) window.ARCloudSync.pushFeedbacksFromLocal();
           showToast('⭐ Feedback submitted successfully!', 'success');
         }
       } finally {
@@ -6487,6 +6793,7 @@ function initCustomerInvoiceAndReviews() {
           markFeedbackCodeAsSubmitted(custCode);
           updateFeedbackFormView(custCode);
           if (typeof syncAdminRatingDisplay === 'function') syncAdminRatingDisplay();
+          if (window.ARCloudSync) window.ARCloudSync.pushFeedbacksFromLocal();
           showToast('⭐ Feedback submitted successfully!', 'success');
           if (reviewModal) reviewModal.classList.remove('active');
           reviewForm.reset();
@@ -6548,6 +6855,7 @@ function initCustomerInvoiceAndReviews() {
           markFeedbackCodeAsSubmitted(custCode);
           updateFeedbackFormView(custCode);
           if (typeof syncAdminRatingDisplay === 'function') syncAdminRatingDisplay();
+          if (window.ARCloudSync) window.ARCloudSync.pushFeedbacksFromLocal();
           showToast('⭐ Feedback submitted successfully!', 'success');
           if (reviewModal) reviewModal.classList.remove('active');
           reviewForm.reset();

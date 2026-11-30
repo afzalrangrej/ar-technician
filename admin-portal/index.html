@@ -3,7 +3,11 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#07040f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Admin Control Panel | AR Technician Work</title>
   <meta name="description"
     content="Secure Admin Control Panel for AR Technician Work — manage repair orders, customer profiles, live dispatch, and website announcements.">
@@ -2393,12 +2397,27 @@
 
       .table-wrap {
         border-radius: 8px;
+        -webkit-overflow-scrolling: touch;
       }
 
       .data-table th,
       .data-table td {
         padding: 0.55rem 0.6rem;
         font-size: 0.78rem;
+      }
+    }
+
+    @media (max-width: 768px) {
+      input:not([type="checkbox"]):not([type="radio"]),
+      select,
+      textarea,
+      .admin-input-control {
+        font-size: 16px !important;
+      }
+
+      .table-wrap,
+      .modal-card {
+        -webkit-overflow-scrolling: touch;
       }
     }
 
@@ -3660,7 +3679,174 @@
       }
     })();
 
-    const API = (window.location.protocol === 'file:' || (window.location.port && window.location.port !== '3000')) ? 'http://localhost:3000' : '';
+    function isLocalAdminHost() {
+      const prot = window.location.protocol;
+      const host = window.location.hostname;
+      return prot === 'file:' || host === 'localhost' || host === '127.0.0.1' || host === '' || /^(192\.168\.|10\.|172\.)/.test(host);
+    }
+
+    function getAdminCandidateApis() {
+      const list = [];
+      if (window.location.protocol.startsWith('http')) list.push('');
+      if (isLocalAdminHost()) {
+        list.push('http://localhost:3000', 'http://127.0.0.1:3000', 'http://localhost:4000');
+      }
+      return list.filter((v, i, a) => a.indexOf(v) === i);
+    }
+
+    const API = (isLocalAdminHost() && window.location.port !== '3000') ? 'http://localhost:3000' : '';
+
+    // Cross-Device Cloud Sync Engine for Admin Portal (Mobiles, Tablets, PCs)
+    window.AdminCloudSync = (function () {
+      const APP_KEY = 'ar_technician_live_status_afzal3282';
+      const GET_BASE = `https://keyvalue.immanuel.co/api/KeyVal/GetValue/${APP_KEY}`;
+      const SET_BASE = `https://keyvalue.immanuel.co/api/KeyVal/UpdateValue/${APP_KEY}`;
+
+      function toB64Url(obj) {
+        const utf8 = unescape(encodeURIComponent(JSON.stringify(obj)));
+        return btoa(utf8).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+
+      function fromB64Url(str) {
+        if (!str || typeof str !== 'string') return null;
+        let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        return JSON.parse(decodeURIComponent(escape(atob(b64))));
+      }
+
+      async function getKey(key) {
+        try {
+          const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const t = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
+          const r = await fetch(`${GET_BASE}/${key}`, { signal: ctrl ? ctrl.signal : undefined });
+          if (t) clearTimeout(t);
+          if (!r || !r.ok) return null;
+          const v = await r.json();
+          return (v && typeof v === 'string') ? fromB64Url(v) : null;
+        } catch (e) { return null; }
+      }
+
+      async function setKey(key, data) {
+        try {
+          let payload = data;
+          let encoded = toB64Url(payload);
+          while (Array.isArray(payload) && payload.length > 1 && encoded.length > 1750) {
+            payload = payload.slice(0, payload.length - 1);
+            encoded = toB64Url(payload);
+          }
+          await fetch(`${SET_BASE}/${key}/${encoded}`, { method: 'POST' });
+          return true;
+        } catch (e) { return false; }
+      }
+
+      function getStatusRank(status) {
+        const s = String(status || '').toLowerCase();
+        if (s.includes('complete') || s.includes('done')) return 5;
+        if (s.includes('home') || s.includes('doorstep')) return 4;
+        if (s.includes('depart') || s.includes('dispatch')) return 3;
+        if (s.includes('accept') || s.includes('reject') || s.includes('cancel')) return 2;
+        return 1;
+      }
+
+      function expandBooking(cb) {
+        return {
+          id: cb.i || Date.now(),
+          tracking_code: cb.c,
+          customer_id: cb.cid || '',
+          customer_name: cb.n || 'Customer',
+          customer_phone: cb.p || '',
+          device_name: cb.d || 'Home Appliance Service',
+          device_category: cb.d || 'General Electronics',
+          service_type: cb.st || 'home',
+          status: cb.s || 'Pending',
+          step: cb.sp || 1,
+          customer_address: cb.ad || 'Kosamba, Surat',
+          address: cb.ad || 'Kosamba, Surat',
+          issue_description: cb.is || 'Doorstep repair requested',
+          assigned_tech: cb.at || 'Awaiting Admin Approval',
+          vehicle: 'Honda - Unicorn - GJ19 BK4745',
+          eta_minutes: cb.et || 'Pending',
+          created_at: cb.ca || new Date().toISOString()
+        };
+      }
+
+      function compactBooking(b) {
+        return {
+          i: b.id,
+          c: b.tracking_code || b.code,
+          cid: b.customer_id || '',
+          n: (b.customer_name || 'Customer').slice(0, 32),
+          p: b.customer_phone || '',
+          d: (b.device_name || b.device_category || 'Repair').slice(0, 48),
+          st: b.service_type || 'home',
+          s: b.status || 'Pending',
+          sp: Number(b.step || 1),
+          ad: (b.customer_address || b.address || '').slice(0, 60),
+          is: (b.issue_description || '').slice(0, 60),
+          at: (b.assigned_tech || '').slice(0, 35),
+          et: b.eta_minutes || 'Pending',
+          ca: b.created_at || new Date().toISOString()
+        };
+      }
+
+      function expandAccount(ca) {
+        return {
+          id: ca.i || Date.now(),
+          name: ca.n || 'Website Customer',
+          phone: ca.p || '',
+          email: ca.e || '',
+          password: ca.pw || '',
+          address: ca.ad || 'Kosamba, Surat',
+          created_at: ca.ca || '',
+          last_login: ca.ll || ca.ca || ''
+        };
+      }
+
+      function compactAccount(a) {
+        return {
+          i: a.id,
+          n: (a.name || '').slice(0, 32),
+          p: a.phone || '',
+          e: (a.email || '').slice(0, 40),
+          pw: (a.password || '').slice(0, 24),
+          ad: (a.address || 'Kosamba, Surat').slice(0, 50),
+          ca: a.created_at || '',
+          ll: a.last_login || ''
+        };
+      }
+
+      async function pushBookings(ordersList) {
+        const list = ordersList || JSON.parse(localStorage.getItem('ar_local_bookings') || '[]');
+        await setKey('bookings', (list || []).slice(0, 15).map(compactBooking));
+      }
+
+      async function pushAccounts(acctsList) {
+        const list = acctsList || JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
+        await setKey('accounts', (list || []).slice(0, 20).map(compactAccount));
+      }
+
+      async function pushNotices(noticesList) {
+        const list = noticesList || JSON.parse(localStorage.getItem('ar_admin_notices') || '[]');
+        await setKey('notices', (list || []).slice(0, 10));
+      }
+
+      async function pushFeedbacks(fbList) {
+        const list = fbList || JSON.parse(localStorage.getItem('ar_local_feedback') || '[]');
+        const compact = (list || []).slice(0, 15).map(f => ({
+          id: f.id,
+          tracking_code: f.tracking_code || '',
+          customer_name: (f.customer_name || '').slice(0, 28),
+          phone: f.phone || '',
+          technician_name: f.technician_name || 'Afzal',
+          rating: Number(f.rating || 5),
+          feedback: (f.feedback || '').slice(0, 80),
+          created_at: f.created_at || new Date().toISOString()
+        }));
+        await setKey('feedbacks', compact);
+      }
+
+      return { getKey, setKey, getStatusRank, expandBooking, compactBooking, expandAccount, compactAccount, pushBookings, pushAccounts, pushNotices, pushFeedbacks };
+    })();
     let allOrders = [], allCustomers = [], allInquiries = [], allReviews = [], allCollections = [];
     let lastOrderCount = 0;
     let soundEnabled = false;
@@ -4749,10 +4935,13 @@
     async function fetchOrders() {
       let serverOrders = [];
       try {
-        const candidateApis = [API, 'http://localhost:3000', 'http://localhost:4000', ''].filter((v, i, a) => a.indexOf(v) === i);
+        const candidateApis = getAdminCandidateApis();
         for (const base of candidateApis) {
           try {
-            const r = await fetch(`${base}/admin-api/orders`);
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const t = ctrl ? setTimeout(() => ctrl.abort(), 2200) : null;
+            const r = await fetch(`${base}/admin-api/orders`, { signal: ctrl ? ctrl.signal : undefined });
+            if (t) clearTimeout(t);
             const text = await r.text();
             if (text && text.trim().startsWith('{')) {
               const d = JSON.parse(text);
@@ -4765,20 +4954,49 @@
         }
       } catch (e) {}
 
-      // Merge with local bookings (placed on Netlify / offline)
+      // Merge with localStorage & Cross-Device Cloud bookings
       let localBookings = [];
       try {
         localBookings = JSON.parse(localStorage.getItem('ar_local_bookings') || '[]');
       } catch (e) {}
 
-      const combined = [...localBookings];
-      for (const so of serverOrders) {
-        if (!combined.some(co => co.tracking_code === so.tracking_code || (so.id && co.id === so.id))) {
-          combined.push(so);
+      let cloudBookings = [];
+      let deletedOrderSet = new Set();
+      try {
+        if (window.AdminCloudSync) {
+          const [cb, delOrders] = await Promise.all([
+            window.AdminCloudSync.getKey('bookings'),
+            window.AdminCloudSync.getKey('deleted_orders')
+          ]);
+          if (Array.isArray(delOrders)) {
+            deletedOrderSet = new Set(delOrders.map(x => String(x).toUpperCase()));
+          }
+          if (Array.isArray(cb)) {
+            cloudBookings = cb.map(window.AdminCloudSync.expandBooking);
+          }
         }
-      }
+      } catch (e) {}
 
-      allOrders = combined.sort((a, b) => (b.id || 0) - (a.id || 0));
+      const mergedMap = new Map();
+      const upsertOrder = (o) => {
+        if (!o) return;
+        const code = String(o.tracking_code || o.code || '').trim().toUpperCase();
+        const key = code || String(o.id || '');
+        if (!key || (code && deletedOrderSet.has(code))) return;
+        const ex = mergedMap.get(key);
+        const rankNew = window.AdminCloudSync ? window.AdminCloudSync.getStatusRank(o.status) : 1;
+        const rankOld = ex && window.AdminCloudSync ? window.AdminCloudSync.getStatusRank(ex.status) : 0;
+        if (!ex || rankNew >= rankOld) {
+          mergedMap.set(key, { ...(ex || {}), ...o });
+        }
+      };
+
+      localBookings.forEach(upsertOrder);
+      cloudBookings.forEach(upsertOrder);
+      serverOrders.forEach(upsertOrder);
+
+      allOrders = Array.from(mergedMap.values()).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+      try { localStorage.setItem('ar_local_bookings', JSON.stringify(allOrders)); } catch (e) {}
       lastOrderCount = allOrders.length;
       updateOrderBadgesAndViews();
     }
@@ -4786,10 +5004,13 @@
     async function fetchCustomers() {
       let serverCustomers = [];
       try {
-        const candidateApis = [API, 'http://localhost:3000', 'http://localhost:4000', ''].filter((v, i, a) => a.indexOf(v) === i);
+        const candidateApis = getAdminCandidateApis();
         for (const base of candidateApis) {
           try {
-            const r = await fetch(`${base}/admin-api/customers`);
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const t = ctrl ? setTimeout(() => ctrl.abort(), 2200) : null;
+            const r = await fetch(`${base}/admin-api/customers`, { signal: ctrl ? ctrl.signal : undefined });
+            if (t) clearTimeout(t);
             const text = await r.text();
             if (text && text.trim().startsWith('{')) {
               const d = JSON.parse(text);
@@ -4802,7 +5023,20 @@
         }
       } catch (e) { }
 
-      // Merge website logged-in / registered customers from localStorage + database + orders
+      let cloudAccounts = [];
+      let deletedCustSet = new Set();
+      try {
+        if (window.AdminCloudSync) {
+          const [ca, delC] = await Promise.all([
+            window.AdminCloudSync.getKey('accounts'),
+            window.AdminCloudSync.getKey('deleted_custs')
+          ]);
+          if (Array.isArray(delC)) deletedCustSet = new Set(delC.map(x => String(x)));
+          if (Array.isArray(ca)) cloudAccounts = ca.map(window.AdminCloudSync.expandAccount);
+        }
+      } catch (e) {}
+
+      // Merge website logged-in / registered customers from localStorage + cloud + database + orders
       const customerMap = new Map();
       const getCustKey = (c) => {
         const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
@@ -4812,9 +5046,10 @@
 
       const addCustomerRecord = (c) => {
         if (!c || (!c.name && !c.phone)) return;
+        const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
+        if ((digits && deletedCustSet.has(digits)) || (c.id && deletedCustSet.has(String(c.id)))) return;
         const key = getCustKey(c);
         const existing = customerMap.get(key);
-        const digits = String(c.phone || '').replace(/\D/g, '').slice(-10);
         const matchingOrdersCount = (allOrders || []).filter(o => {
           const op = String(o.customer_phone || o.phone || '').replace(/\D/g, '').slice(-10);
           return (digits && op && digits === op) || (o.customer_id && c.id && String(o.customer_id) === String(c.id));
@@ -4846,10 +5081,9 @@
         }
       };
 
-      // 1. Server DB customers
       serverCustomers.forEach(addCustomerRecord);
+      cloudAccounts.forEach(addCustomerRecord);
 
-      // 2. Website signed-up & logged-in accounts from localStorage
       try {
         const localAccts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
         if (Array.isArray(localAccts)) {
@@ -4857,7 +5091,6 @@
         }
       } catch (e) { }
 
-      // 3. Currently active logged-in customer on website
       try {
         const activeRaw = localStorage.getItem('ar_customer_user');
         if (activeRaw) {
@@ -4868,7 +5101,6 @@
         }
       } catch (e) { }
 
-      // 4. Customers who placed bookings
       (allOrders || []).forEach(o => {
         if (o.customer_name || o.customer_phone) {
           addCustomerRecord({
@@ -5053,6 +5285,7 @@
         localNotices = localNotices.filter(n => n.id !== 1);
         localNotices.unshift(newNotice);
         localStorage.setItem('ar_admin_notices', JSON.stringify(localNotices));
+        if (window.AdminCloudSync) window.AdminCloudSync.pushNotices(localNotices);
       } catch (e) {}
 
       // 2. Also try pushing to backend API if reachable
@@ -5091,11 +5324,12 @@
     async function deleteAdminNotice(id) {
       if (!confirm('Are you sure you want to remove this notice from the User Homepage?')) return;
 
-      // Delete from localStorage
+      // Delete from localStorage & sync to cloud
       try {
         let localNotices = JSON.parse(localStorage.getItem('ar_admin_notices') || '[]');
         localNotices = localNotices.filter(n => String(n.id) !== String(id));
         localStorage.setItem('ar_admin_notices', JSON.stringify(localNotices));
+        if (window.AdminCloudSync) window.AdminCloudSync.pushNotices(localNotices);
       } catch (e) {}
 
       // Try deleting from backend if reachable
@@ -5179,15 +5413,34 @@
         }
       } catch (e) { }
 
-      // Also get any locally saved feedbacks from localStorage
+      // Also get any locally saved feedbacks + cross-device cloud feedbacks
       let localFb = [];
       try {
         localFb = JSON.parse(localStorage.getItem('ar_local_feedback') || '[]');
       } catch (e) { localFb = []; }
 
+      let cloudFb = [];
+      try {
+        if (window.AdminCloudSync) {
+          const cf = await window.AdminCloudSync.getKey('feedbacks');
+          if (Array.isArray(cf)) {
+            cloudFb = cf.map(f => ({
+              id: f.id,
+              tracking_code: f.tracking_code || f.c || '',
+              customer_name: f.customer_name || f.n || 'Customer',
+              phone: f.phone || f.p || '',
+              technician_name: f.technician_name || 'Afzal',
+              rating: Number(f.rating || f.r || 5),
+              feedback: f.feedback || f.f || '',
+              created_at: f.created_at || f.ca || ''
+            }));
+          }
+        }
+      } catch (e) { }
+
       // Merge avoiding duplicate IDs/codes
       const merged = [...serverFeedback];
-      for (const loc of localFb) {
+      for (const loc of [...localFb, ...cloudFb]) {
         if (!merged.some(m => String(m.id) === String(loc.id) || (m.tracking_code && m.tracking_code === loc.tracking_code && m.customer_name === loc.customer_name))) {
           merged.push(loc);
         }
@@ -6362,8 +6615,9 @@
       // 4. Update order badges and views immediately (UI updates instantaneously)
       updateOrderBadgesAndViews();
 
-      // 5. Trigger storage event for live cross-tab communication
+      // 5. Push updated bookings to cross-device cloud & trigger cross-tab event
       try {
+        if (window.AdminCloudSync) window.AdminCloudSync.pushBookings(allOrders);
         window.dispatchEvent(new Event('storage'));
         window.dispatchEvent(new CustomEvent('ar:order_updated', { detail: { code: key, updates } }));
       } catch (e) {}
@@ -6630,8 +6884,16 @@
       showToast('🗑 Order deleted.', 'success');
 
       try {
+        if (window.AdminCloudSync) {
+          const delCode = String(targetKey || '').trim().toUpperCase();
+          if (delCode) {
+            const exDel = (await window.AdminCloudSync.getKey('deleted_orders')) || [];
+            await window.AdminCloudSync.setKey('deleted_orders', Array.from(new Set([delCode, ...(Array.isArray(exDel) ? exDel : [])])).slice(0, 25));
+          }
+          await window.AdminCloudSync.pushBookings(allOrders);
+        }
         const targetId = id || code;
-        const candidateApis = [API, 'http://localhost:3000', 'http://localhost:4000', ''].filter((v, i, a) => a.indexOf(v) === i);
+        const candidateApis = getAdminCandidateApis();
         for (const base of candidateApis) {
           try {
             await fetch(`${base}/admin-api/orders/${targetId}`, { method: 'DELETE' });
@@ -6652,10 +6914,19 @@
 
       const cleanTargetDigits = String(phone || '').replace(/\D/g, '').slice(-10);
 
-      // 1. Delete from backend server if online
+      // 1. Delete from backend server if online & sync deletion to cloud
       try {
+        if (window.AdminCloudSync) {
+          const delKeys = [];
+          if (cleanTargetDigits) delKeys.push(cleanTargetDigits);
+          if (id) delKeys.push(String(id));
+          if (delKeys.length > 0) {
+            const exDel = (await window.AdminCloudSync.getKey('deleted_custs')) || [];
+            await window.AdminCloudSync.setKey('deleted_custs', Array.from(new Set([...delKeys, ...(Array.isArray(exDel) ? exDel : [])])).slice(0, 30));
+          }
+        }
         if (id) {
-          const candidateApis = [API, 'http://localhost:3000', 'http://localhost:4000', ''].filter((v, i, a) => a.indexOf(v) === i);
+          const candidateApis = getAdminCandidateApis();
           for (const base of candidateApis) {
             try {
               const r = await fetch(`${base}/admin-api/customers/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -6727,6 +6998,10 @@
       renderCustomers(allCustomers);
       updateOrderBadgesAndViews();
       fetchStats();
+      if (window.AdminCloudSync) {
+        window.AdminCloudSync.pushAccounts(allCustomers);
+        window.AdminCloudSync.pushBookings(allOrders);
+      }
       showToast(`🗑️ Customer ${name || '#' + id} deleted successfully.`, 'success');
     }
 
