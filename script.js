@@ -137,9 +137,30 @@ window.ARCloudSync = (function () {
   async function getKey(key) {
     try {
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const t = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
-      const res = await fetch(`${GET_BASE}/${key}`, { signal: ctrl ? ctrl.signal : undefined });
+      const t = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+      const metaRes = await fetch(`${GET_BASE}/${key}_meta`, { signal: ctrl ? ctrl.signal : undefined });
       if (t) clearTimeout(t);
+      if (metaRes && metaRes.ok) {
+        const metaVal = await metaRes.json();
+        if (typeof metaVal === 'string' && metaVal.includes('_')) {
+          const count = parseInt(metaVal.split('_')[0], 10);
+          if (!isNaN(count) && count > 0 && count <= 60) {
+            const chunkPromises = [];
+            for (let i = 0; i < count; i++) {
+              chunkPromises.push(
+                fetch(`${GET_BASE}/${key}_c${i}`).then(r => (r && r.ok ? r.json() : '')).catch(() => '')
+              );
+            }
+            const chunks = await Promise.all(chunkPromises);
+            const joined = chunks.map(c => (typeof c === 'string' ? c : '')).join('');
+            if (joined) return fromB64Url(joined);
+          } else if (count === 0) {
+            return [];
+          }
+        }
+      }
+      // Fallback for single-segment small value
+      const res = await fetch(`${GET_BASE}/${key}`);
       if (!res || !res.ok) return null;
       const val = await res.json();
       if (!val || typeof val !== 'string') return null;
@@ -151,13 +172,20 @@ window.ARCloudSync = (function () {
 
   async function setKey(key, data) {
     try {
-      let payload = data;
-      let encoded = toB64Url(payload);
-      while (Array.isArray(payload) && payload.length > 1 && encoded.length > 1750) {
-        payload = payload.slice(0, payload.length - 1);
-        encoded = toB64Url(payload);
+      const encoded = toB64Url(data);
+      const CHUNK_SIZE = 180;
+      const chunks = [];
+      for (let i = 0; i < encoded.length; i += CHUNK_SIZE) {
+        chunks.push(encoded.slice(i, i + CHUNK_SIZE));
       }
-      await fetch(`${SET_BASE}/${key}/${encoded}`, { method: 'POST' });
+      if (chunks.length === 0) {
+        await fetch(`${SET_BASE}/${key}_meta/0_${Date.now()}`, { method: 'POST' });
+        return true;
+      }
+      await Promise.all(chunks.map((chunk, idx) =>
+        fetch(`${SET_BASE}/${key}_c${idx}/${chunk}`, { method: 'POST' })
+      ));
+      await fetch(`${SET_BASE}/${key}_meta/${chunks.length}_${Date.now()}`, { method: 'POST' });
       return true;
     } catch (e) {
       return false;
@@ -337,24 +365,89 @@ window.ARCloudSync = (function () {
 
   async function pushBookingsFromLocal() {
     try {
+      const [cloudBookings, deletedOrders] = await Promise.all([
+        getKey('bookings'),
+        getKey('deleted_orders')
+      ]);
+      const delSet = new Set((Array.isArray(deletedOrders) ? deletedOrders : []).map(x => String(x).toUpperCase()));
       const local = JSON.parse(localStorage.getItem('ar_local_bookings') || '[]');
-      const compact = (local || []).slice(0, 15).map(compactBooking);
-      await setKey('bookings', compact);
+      const map = new Map();
+      if (Array.isArray(cloudBookings)) {
+        cloudBookings.forEach(cb => {
+          const exp = expandBooking(cb);
+          const code = String(exp.tracking_code || '').trim().toUpperCase();
+          if (code && !delSet.has(code)) map.set(code, exp);
+        });
+      }
+      if (Array.isArray(local)) {
+        local.forEach(b => {
+          const code = String(b.tracking_code || b.code || '').trim().toUpperCase();
+          if (!code || delSet.has(code)) return;
+          const ex = map.get(code);
+          if (!ex || getStatusRank(b.status) >= getStatusRank(ex.status)) {
+            map.set(code, { ...(ex || {}), ...b });
+          }
+        });
+      }
+      const merged = Array.from(map.values()).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+      localStorage.setItem('ar_local_bookings', JSON.stringify(merged));
+      await setKey('bookings', merged.slice(0, 25).map(compactBooking));
     } catch (e) {}
   }
 
   async function pushAccountsFromLocal() {
     try {
-      const accts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
-      const compact = (accts || []).slice(0, 20).map(compactAccount);
-      await setKey('accounts', compact);
+      const [cloudAccts, deletedCusts] = await Promise.all([
+        getKey('accounts'),
+        getKey('deleted_custs')
+      ]);
+      const delSet = new Set((Array.isArray(deletedCusts) ? deletedCusts : []).map(x => String(x)));
+      const localAccts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
+      const map = new Map();
+      const upsert = (a) => {
+        const digits = String(a.phone || '').replace(/\D/g, '').slice(-10);
+        if (!digits || delSet.has(digits) || (a.id && delSet.has(String(a.id)))) return;
+        const ex = map.get(digits);
+        if (!ex) map.set(digits, a);
+        else {
+          const llNew = new Date(a.last_login || 0).getTime();
+          const llOld = new Date(ex.last_login || 0).getTime();
+          map.set(digits, llNew >= llOld ? { ...ex, ...a } : { ...a, ...ex });
+        }
+      };
+      if (Array.isArray(cloudAccts)) cloudAccts.forEach(ca => upsert(expandAccount(ca)));
+      if (Array.isArray(localAccts)) localAccts.forEach(upsert);
+      const merged = Array.from(map.values());
+      localStorage.setItem('ar_customer_accounts', JSON.stringify(merged));
+      await setKey('accounts', merged.slice(0, 30).map(compactAccount));
     } catch (e) {}
   }
 
   async function pushFeedbacksFromLocal() {
     try {
+      const cloudFb = await getKey('feedbacks');
       const localFb = JSON.parse(localStorage.getItem('ar_local_feedback') || '[]');
-      const compact = (localFb || []).slice(0, 15).map(f => ({
+      const merged = Array.isArray(localFb) ? [...localFb] : [];
+      if (Array.isArray(cloudFb)) {
+        cloudFb.forEach(cf => {
+          const c = cf.c || cf.tracking_code || '';
+          const n = cf.n || cf.customer_name || '';
+          if (!merged.some(m => String(m.id) === String(cf.id) || (c && m.tracking_code === c && m.customer_name === n))) {
+            merged.push({
+              id: cf.id || Date.now(),
+              tracking_code: c,
+              customer_name: n,
+              phone: cf.p || cf.phone || '',
+              technician_name: 'Afzal (Lead Electrical Specialist)',
+              rating: Number(cf.r || cf.rating || 5),
+              feedback: cf.f || cf.feedback || '',
+              created_at: cf.ca || cf.created_at || ''
+            });
+          }
+        });
+      }
+      localStorage.setItem('ar_local_feedback', JSON.stringify(merged));
+      const compact = merged.slice(0, 20).map(f => ({
         id: f.id,
         c: f.tracking_code || '',
         n: (f.customer_name || '').slice(0, 28),
@@ -365,7 +458,7 @@ window.ARCloudSync = (function () {
       }));
       await setKey('feedbacks', compact);
 
-      const ratings = (localFb || []).map(f => Number(f.rating)).filter(n => !isNaN(n) && n > 0 && n <= 5);
+      const ratings = merged.map(f => Number(f.rating)).filter(n => !isNaN(n) && n > 0 && n <= 5);
       const cnt = ratings.length;
       const avgStr = cnt > 0 ? (Math.round((ratings.reduce((a, b) => a + b, 0) / cnt) * 10) / 10).toFixed(1) : '0.0';
       await fetch(`${SET_BASE}/rating/${encodeURIComponent(avgStr + '|' + cnt)}`, { method: 'POST' }).catch(() => {});
@@ -5693,7 +5786,10 @@ function initAdminLogin() {
         } catch (err) { }
 
         showToast(`🔓 Admin access verified for Afzal (${verifiedPhone}). Opening Admin Dashboard...`, 'success');
-        window.open('admin.html', '_blank');
+        const adminWin = window.open('admin.html', '_blank');
+        if (!adminWin || adminWin.closed || typeof adminWin.closed === 'undefined') {
+          window.location.href = 'admin.html';
+        }
         return;
       }
 
@@ -5813,8 +5909,11 @@ function initAdminLogin() {
             submitBtn.classList.remove('btn-approved', 'btn-rejected');
             submitBtn.innerHTML = `<span class="btn-text"><i class="fas fa-arrow-right-to-bracket"></i> Login to Admin Portal</span><span class="btn-shine"></span>`;
           }
-          // Redirect to Admin Portal
-          window.open('admin.html', '_blank');
+          // Redirect to Admin Portal (popup-blocker safe on mobile browsers)
+          const adminWin = window.open('admin.html', '_blank');
+          if (!adminWin || adminWin.closed || typeof adminWin.closed === 'undefined') {
+            window.location.href = 'admin.html';
+          }
         }, 1000);
 
       } else {

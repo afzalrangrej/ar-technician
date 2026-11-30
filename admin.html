@@ -3913,9 +3913,29 @@
       async function getKey(key) {
         try {
           const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const t = ctrl ? setTimeout(() => ctrl.abort(), 3000) : null;
-          const r = await fetch(`${GET_BASE}/${key}`, { signal: ctrl ? ctrl.signal : undefined });
+          const t = ctrl ? setTimeout(() => ctrl.abort(), 3500) : null;
+          const metaRes = await fetch(`${GET_BASE}/${key}_meta`, { signal: ctrl ? ctrl.signal : undefined });
           if (t) clearTimeout(t);
+          if (metaRes && metaRes.ok) {
+            const metaVal = await metaRes.json();
+            if (typeof metaVal === 'string' && metaVal.includes('_')) {
+              const count = parseInt(metaVal.split('_')[0], 10);
+              if (!isNaN(count) && count > 0 && count <= 60) {
+                const chunkPromises = [];
+                for (let i = 0; i < count; i++) {
+                  chunkPromises.push(
+                    fetch(`${GET_BASE}/${key}_c${i}`).then(r => (r && r.ok ? r.json() : '')).catch(() => '')
+                  );
+                }
+                const chunks = await Promise.all(chunkPromises);
+                const joined = chunks.map(c => (typeof c === 'string' ? c : '')).join('');
+                if (joined) return fromB64Url(joined);
+              } else if (count === 0) {
+                return [];
+              }
+            }
+          }
+          const r = await fetch(`${GET_BASE}/${key}`);
           if (!r || !r.ok) return null;
           const v = await r.json();
           return (v && typeof v === 'string') ? fromB64Url(v) : null;
@@ -3924,13 +3944,20 @@
 
       async function setKey(key, data) {
         try {
-          let payload = data;
-          let encoded = toB64Url(payload);
-          while (Array.isArray(payload) && payload.length > 1 && encoded.length > 1750) {
-            payload = payload.slice(0, payload.length - 1);
-            encoded = toB64Url(payload);
+          const encoded = toB64Url(data);
+          const CHUNK_SIZE = 180;
+          const chunks = [];
+          for (let i = 0; i < encoded.length; i += CHUNK_SIZE) {
+            chunks.push(encoded.slice(i, i + CHUNK_SIZE));
           }
-          await fetch(`${SET_BASE}/${key}/${encoded}`, { method: 'POST' });
+          if (chunks.length === 0) {
+            await fetch(`${SET_BASE}/${key}_meta/0_${Date.now()}`, { method: 'POST' });
+            return true;
+          }
+          await Promise.all(chunks.map((chunk, idx) =>
+            fetch(`${SET_BASE}/${key}_c${idx}/${chunk}`, { method: 'POST' })
+          ));
+          await fetch(`${SET_BASE}/${key}_meta/${chunks.length}_${Date.now()}`, { method: 'POST' });
           return true;
         } catch (e) { return false; }
       }
@@ -4013,12 +4040,12 @@
 
       async function pushBookings(ordersList) {
         const list = ordersList || JSON.parse(localStorage.getItem('ar_local_bookings') || '[]');
-        await setKey('bookings', (list || []).slice(0, 15).map(compactBooking));
+        await setKey('bookings', (list || []).slice(0, 25).map(compactBooking));
       }
 
       async function pushAccounts(acctsList) {
         const list = acctsList || JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
-        await setKey('accounts', (list || []).slice(0, 20).map(compactAccount));
+        await setKey('accounts', (list || []).slice(0, 30).map(compactAccount));
       }
 
       async function pushNotices(noticesList) {
@@ -5042,21 +5069,16 @@
     }
 
     async function autoCheckNewOrders() {
+      if (document.visibilityState === 'hidden') return;
       try {
-        const r = await fetch(`${API}/admin-api/orders`);
-        const d = await r.json();
-        if (d.success && d.orders) {
-          const sorted = (d.orders || []).sort((a, b) => b.id - a.id);
-          const newest = sorted[0];
-          const prevNewest = allOrders[0];
-          if (newest && prevNewest && newest.id !== prevNewest.id && lastOrderCount > 0) {
-            playAlertChime();
-            showToast(`🔔 New Customer Request from ${newest.customer_name}! (${newest.device_name})`, 'notify');
-          }
-          lastOrderCount = sorted.length;
-          allOrders = sorted;
-          updateOrderBadgesAndViews();
-          fetchStats();
+        const prevCount = (allOrders || []).length;
+        const prevNewestCode = allOrders && allOrders[0] ? (allOrders[0].tracking_code || allOrders[0].id) : '';
+        await Promise.allSettled([fetchOrders(), fetchCustomers()]);
+        fetchStats();
+        const newestCode = allOrders && allOrders[0] ? (allOrders[0].tracking_code || allOrders[0].id) : '';
+        if (allOrders.length > prevCount && prevCount > 0 && newestCode !== prevNewestCode) {
+          playAlertChime();
+          showToast(`🔔 New Customer Request from ${allOrders[0].customer_name || 'Customer'}! (${allOrders[0].device_name || 'Repair'})`, 'notify');
         }
       } catch (e) { }
     }
