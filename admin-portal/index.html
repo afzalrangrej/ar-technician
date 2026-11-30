@@ -4954,11 +4954,11 @@
       let localAccts = [];
       try { localAccts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]'); } catch (e) { }
       const orderCustPhones = new Set([
-        ...(allOrders || []).map(o => o.customer_phone || o.phone).filter(Boolean),
-        ...(localAccts || []).map(a => a.phone).filter(Boolean),
-        ...(allCustomers || []).map(c => c.phone).filter(Boolean)
+        ...(allOrders || []).map(o => String(o.customer_phone || o.phone || '').replace(/\D/g, '').slice(-10) || (o.customer_phone || o.phone)).filter(Boolean),
+        ...(localAccts || []).map(a => String(a.phone || '').replace(/\D/g, '').slice(-10) || a.phone).filter(Boolean),
+        ...(allCustomers || []).map(c => String(c.phone || '').replace(/\D/g, '').slice(-10) || c.phone).filter(Boolean)
       ]).size;
-      const totalCustCount = Math.max((allCustomers || []).length, orderCustPhones);
+      const totalCustCount = (allCustomers && allCustomers.length > 0) ? allCustomers.length : orderCustPhones;
 
       const custEl = document.getElementById('stat-customers');
       if (custEl) custEl.textContent = totalCustCount;
@@ -5214,7 +5214,11 @@
         }
       });
 
-      allCustomers = Array.from(customerMap.values()).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0));
+      allCustomers = Array.from(customerMap.values()).sort((a, b) => {
+        const ta = new Date(a.login_time || a.last_login || a.created_at || 0).getTime() || Number(a.id) || 0;
+        const tb = new Date(b.login_time || b.last_login || b.created_at || 0).getTime() || Number(b.id) || 0;
+        return tb - ta;
+      });
       const custBadge = document.getElementById('cust-count-badge');
       if (custBadge) custBadge.textContent = allCustomers.length;
       const statCust = document.getElementById('stat-customers');

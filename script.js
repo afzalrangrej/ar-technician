@@ -451,16 +451,39 @@ window.ARCloudSync = (function () {
     } catch (e) {}
   }
 
-  async function pushAccountsFromLocal() {
+  async function unmarkCustomerDeleted(phoneDigits, custId) {
     try {
+      const cleanDigits = String(phoneDigits || '').replace(/\D/g, '').slice(-10);
+      const cleanId = custId ? String(custId) : '';
+      if (!cleanDigits && !cleanId) return;
+      const existing = await getKey('deleted_custs');
+      if (!Array.isArray(existing) || existing.length === 0) return;
+      const filtered = existing.filter(x => {
+        const s = String(x || '');
+        if (cleanDigits && (s === cleanDigits || s.replace(/\D/g, '').slice(-10) === cleanDigits)) return false;
+        if (cleanId && s === cleanId) return false;
+        return true;
+      });
+      if (filtered.length !== existing.length) {
+        await setKey('deleted_custs', filtered);
+      }
+    } catch (e) {}
+  }
+
+  async function pushAccountsFromLocal(bypassDigits) {
+    try {
+      const cleanBypass = String(bypassDigits || '').replace(/\D/g, '').slice(-10);
       const cloudAccts = await getKey('accounts');
       const deletedCusts = await getKey('deleted_custs');
       const delSet = new Set((Array.isArray(deletedCusts) ? deletedCusts : []).map(x => String(x)));
+      if (cleanBypass) delSet.delete(cleanBypass);
       const localAccts = JSON.parse(localStorage.getItem('ar_customer_accounts') || '[]');
       const map = new Map();
       const upsert = (a) => {
         const digits = String(a.phone || '').replace(/\D/g, '').slice(-10);
-        if (!digits || delSet.has(digits) || (a.id && delSet.has(String(a.id)))) return;
+        if (!digits) return;
+        const isBypassed = cleanBypass && digits === cleanBypass;
+        if (!isBypassed && (delSet.has(digits) || (a.id && delSet.has(String(a.id))))) return;
         const ex = map.get(digits);
         if (!ex) map.set(digits, a);
         else {
@@ -471,7 +494,11 @@ window.ARCloudSync = (function () {
       };
       if (Array.isArray(cloudAccts)) cloudAccts.forEach(ca => upsert(expandAccount(ca)));
       if (Array.isArray(localAccts)) localAccts.forEach(upsert);
-      const merged = Array.from(map.values());
+      const merged = Array.from(map.values()).sort((a, b) => {
+        const ta = new Date(a.last_login || a.created_at || 0).getTime() || Number(a.id) || 0;
+        const tb = new Date(b.last_login || b.created_at || 0).getTime() || Number(b.id) || 0;
+        return tb - ta;
+      });
       localStorage.setItem('ar_customer_accounts', JSON.stringify(merged));
       await setKey('accounts', merged.slice(0, 30).map(compactAccount));
     } catch (e) {}
@@ -530,7 +557,7 @@ window.ARCloudSync = (function () {
     } catch (e) {}
   }
 
-  return { getKey, setKey, syncAllFromCloud, pushBookingsFromLocal, pushAccountsFromLocal, pushFeedbacksFromLocal, markOrderDeleted, compactBooking, expandBooking, compactAccount, expandAccount, getStatusRank };
+  return { getKey, setKey, syncAllFromCloud, pushBookingsFromLocal, pushAccountsFromLocal, unmarkCustomerDeleted, pushFeedbacksFromLocal, markOrderDeleted, compactBooking, expandBooking, compactAccount, expandAccount, getStatusRank };
 })();
 
 let currentLanguage = 'en';
@@ -4513,7 +4540,7 @@ function initUserLogin() {
     }
   }
 
-  function setCurrentUser(user) {
+  function setCurrentUser(user, opts) {
     if (user) {
       const loginTimestamp = new Date().toISOString();
       user.last_login = loginTimestamp;
@@ -4543,7 +4570,11 @@ function initUserLogin() {
           accounts.unshift(acctEntry);
         }
         localStorage.setItem('ar_customer_accounts', JSON.stringify(accounts));
-        if (window.ARCloudSync) window.ARCloudSync.pushAccountsFromLocal();
+        if (!(opts && opts.skipAutoCloudPush) && window.ARCloudSync) {
+          window.ARCloudSync.unmarkCustomerDeleted(userDigits, acctEntry.id)
+            .then(() => window.ARCloudSync.pushAccountsFromLocal(userDigits))
+            .catch(() => {});
+        }
       } catch (e) { }
       isCompulsory = false;
       document.body.classList.remove('auth-locked');
@@ -4854,7 +4885,11 @@ function initUserLogin() {
         }
 
         loggedUser.orders = userOrders;
-        setCurrentUser(loggedUser);
+        setCurrentUser(loggedUser, { skipAutoCloudPush: true });
+        if (window.ARCloudSync) {
+          await window.ARCloudSync.unmarkCustomerDeleted(rawId, loggedUser.id);
+          await window.ARCloudSync.pushAccountsFromLocal(rawId);
+        }
 
         loginForm.reset();
         dismissLoginModal();
