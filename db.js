@@ -38,7 +38,11 @@ if (DB_TYPE === 'mysql') {
 } else {
   // Default to SQLite (zero installation required, relational SQL DB)
   const sqlite3 = require('sqlite3').verbose();
-  const dbPath = path.join(__dirname, 'database.db');
+  const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  const dbPath = path.join(dataDir, 'database.db');
   const sqliteDb = new sqlite3.Database(dbPath);
 
   dbDriver = {

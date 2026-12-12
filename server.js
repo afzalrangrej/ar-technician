@@ -1840,7 +1840,7 @@ app.delete(['/admin-api/feedback/:id', '/api/admin/feedback/:id'], requireAuth, 
 // Start Express server and initialize database schema
 initDatabase()
   .then(() => {
-    app.listen(PORT, () => {
+    app.listen(PORT, '0.0.0.0', () => {
       console.log(`=======================================================`);
       console.log(`🚀 AR TECHNICIAN WORK — UNIFIED SERVER RUNNING AT:`);
       console.log(`👉 Main Website:   http://localhost:${PORT}`);
